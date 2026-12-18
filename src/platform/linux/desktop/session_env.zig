@@ -2,6 +2,7 @@
 //! session bus (DBUS_SESSION_BUS_ADDRESS, else the per-user bus systemd
 //! and dbus-broker put in the runtime dir) and the Wayland display.
 
+const switches = @import("../../api/switches.zig");
 const std = @import("std");
 
 pub const Addresses = struct {
@@ -19,14 +20,9 @@ pub const Addresses = struct {
 /// as unset.
 pub fn addresses(arena: std.mem.Allocator, vars: anytype, runtime_dir: []const u8) !Addresses {
     return .{
-        .bus = nonEmpty(vars.get("DBUS_SESSION_BUS_ADDRESS")) orelse try defaultBusAddress(arena, runtime_dir),
-        .display = nonEmpty(vars.get("WAYLAND_DISPLAY")) orelse "wayland-0",
+        .bus = switches.nonEmpty(vars.get("DBUS_SESSION_BUS_ADDRESS")) orelse try defaultBusAddress(arena, runtime_dir),
+        .display = switches.nonEmpty(vars.get("WAYLAND_DISPLAY")) orelse "wayland-0",
     };
-}
-
-fn nonEmpty(v: ?[]const u8) ?[]const u8 {
-    const s = v orelse return null;
-    return if (s.len == 0) null else s;
 }
 
 /// "unix:path=<runtime_dir>/bus", percent-escaping bytes outside the set the

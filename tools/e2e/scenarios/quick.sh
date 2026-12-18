@@ -307,6 +307,12 @@ history_panel() {
     keys tab
     sleep 0.2
     shot 0 picked
+    # The newest capture was saved by the editor. Ctrl+S is idempotent.
+    keys ctrl+s
+    check "Ctrl+S recognises the existing export" wait_log 5 "history: already saved as "
+    check "  ... without duplicating it" eq "$(ls "$HOME/Pictures" | wc -l)" 1
+    # The older capture was only copied. Exercise a first save here.
+    keys tab
     history_save
     keys enter
     sleep 0.5

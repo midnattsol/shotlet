@@ -66,3 +66,11 @@ jobs:
         with:
           version: 0.17.0
       - run: zig test src/portable_tests.zig
+      - run: zig build check-host
+      - run: zig build -Doptimize=safe
+      - name: Check native PNG capture command
+        shell: bash
+        run: |
+          bin=zig-out/bin/shotlet
+          if [[ "$RUNNER_OS" == Windows ]]; then bin+=.exe; fi
+          python3 -I tools/check-capture.py "$bin"

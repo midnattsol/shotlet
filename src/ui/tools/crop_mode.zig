@@ -2,6 +2,7 @@
 //! a rule-of-thirds grid; the toolbar offers the aspect ratios, Cancel
 //! and Apply. Enter applies, Esc leaves the picture as it was.
 
+const image_hit = @import("../editor/hit.zig");
 const std = @import("std");
 const log = std.log.scoped(.editor);
 const render = @import("../../gfx/render.zig");
@@ -14,7 +15,6 @@ const area = @import("../editor/area.zig");
 const Editor = editor_mod.Editor;
 const Canvas = render.Canvas;
 const Rect = shapes.Rect;
-const Point = shapes.Point;
 
 pub fn enter(ed: *Editor) !void {
     if (ed.tools.mode == .crop) return apply(ed);
@@ -45,19 +45,12 @@ pub fn onPress(ed: *Editor) bool {
     return true;
 }
 
-fn clampImg(ed: *const Editor, p: Point) Point {
-    return .{
-        .x = std.math.clamp(p.x, 0, @as(i32, @intCast(ed.img.width))),
-        .y = std.math.clamp(p.y, 0, @as(i32, @intCast(ed.img.height))),
-    };
-}
-
 /// The frame follows the pointer at the chosen aspect ratio.
 pub fn constrain(ed: *Editor) void {
     if (ed.tools.mode != .crop or ed.drag != .area) return;
     const k = crop.ratio(ed.tools.aspect) orelse return;
     const r = switch (ed.area.drag) {
-        .drawing => |d| crop.fromCorner(d.anchor, clampImg(ed, ed.imgAt(ed.mouse)), k),
+        .drawing => |d| crop.fromCorner(d.anchor, image_hit.clampImg(ed, ed.imgAt(ed.mouse)), k),
         .resizing => |rs| crop.constrainResize(rs.orig, rs.handle, ed.doc.sel.?, k),
         else => return,
     };

@@ -241,6 +241,32 @@ pub const Args = struct {
         try self.addAll(&.{ "-c:a", "aac", "-b:a", "160k" });
     }
 
+    pub const AudioInput = struct { driver: [*:0]const u8, device: [*:0]const u8 };
+    /// A native host passes the output file as stdout. Use fragments so
+    /// ffmpeg can write the MP4 without seeking or opening a second path.
+    pub fn streamMp4(self: *Args, exe: [:0]const u8, w: u32, h: u32, fps: u32, quality: Quality, audio: []const AudioInput, buf: [][]const u8) ![]const []const u8 {
+        try self.start(exe.ptr);
+        try self.addAll(&.{ "-f", "rawvideo", "-pix_fmt", "bgra", "-s" });
+        try self.print("{d}x{d}", .{ w, h });
+        try self.add("-r");
+        try self.print("{d}", .{fps});
+        try self.addAll(&.{ "-i", "pipe:0" });
+        for (audio) |a| try self.addAll(&.{ "-thread_queue_size", "128", "-f", a.driver, "-i", a.device });
+        if (audio.len != 0) {
+            if (audio.len == 2) try self.addAll(&.{ "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=longest[a]", "-map", "0:v", "-map", "[a]" });
+            try self.aac();
+            try self.addAll(&.{ "-ar", "48000", "-ac", "2", "-shortest" });
+        }
+        try self.addAll(&.{ "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2" });
+        try self.x264(quality);
+        try self.add("-g");
+        try self.print("{d}", .{fps * 2});
+        try self.addAll(&.{ "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1" });
+        if (self.n > buf.len) return error.TooManyArgs;
+        for (self.argv(), 0..) |arg, i| buf[i] = std.mem.span(arg.?);
+        return buf[0..self.n];
+    }
+
     /// The MP4 output, its index at the front.
     fn mp4(self: *Args, path: [*:0]const u8) !void {
         try self.addAll(&.{ "-movflags", "+faststart", "-f", "mp4", path });

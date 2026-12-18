@@ -14,9 +14,10 @@ pub const Change = struct { key: []const u8, value: []const u8 };
 pub fn updateDir(gpa: std.mem.Allocator, dir: []const u8, changes: []const Change) !void {
     sys.mkdirAll(dir, 0o700);
     // serialize writers (shot, settings, daemon) on the directory
-    const dfd = try sys.openDir(dir);
+    const hosted = @import("../../platform/api.zig").hosted;
+    const dfd = if (hosted) try sys.lockConfig(dir) else try sys.openDir(dir);
     defer sys.close(dfd);
-    try sys.lockExclusive(dfd);
+    if (!hosted) try sys.lockExclusive(dfd);
 
     var path_buf: env.PathBuf = undefined;
     const path = try location.configFile(dir, &path_buf);

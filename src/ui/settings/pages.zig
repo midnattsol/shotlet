@@ -50,6 +50,7 @@ pub fn drawView(p: Page, y: i32) !i32 {
 }
 
 fn general(p: Page, y0: i32) !i32 {
+    if (@import("../../platform/api.zig").hosted) return recentCaptures(p, y0);
     var y = try afterCapture(p, y0);
     y = try capture(p, y);
     y = try quickAccess(p, y);
@@ -134,7 +135,7 @@ fn recentCaptures(p: Page, y0: i32) !i32 {
     const rh = p.rowH();
     const y = try p.title(y0, "Recent captures", null);
     var card = p.card(y, 4 * rh);
-    try w.switchRow(ui, &card, "Keep copied and saved captures", "Private to you, in ~/.local/state/shotlet", cfg.history, .toggle_history);
+    try w.switchRow(ui, &card, "Keep copied and saved captures", if (@import("../../platform/api.zig").hosted) "Store exported images on this device" else "Private to you, in ~/.local/state/shotlet", cfg.history, .toggle_history);
     {
         const r = w.rowBegin(ui, &card, rh);
         w.rowTitle(ui, r, "Keep at most", null);
@@ -154,8 +155,8 @@ fn recentCaptures(p: Page, y0: i32) !i32 {
         .asking => "This deletes every kept capture",
         .cleared => "Cleared",
     });
-    try w.chipButton(ui, r, .clear_history, null, if (asking) "Yes, clear all" else "Clear history\u{2026}", asking);
-    try w.chipButtonAt(ui, r, .open_history, "Open\u{2026}", ui.sc(150));
+    try w.chipButton(ui, r, .clear_history, null, if (asking) "Clear all" else "Clear...", asking);
+    try w.chipButtonAt(ui, r, .open_history, "Open", ui.sc(148));
     return w.endCard(&card) + ui.sc(26);
 }
 
@@ -214,6 +215,7 @@ fn editor(p: Page, y0: i32) !i32 {
 }
 
 fn shortcuts(p: Page, y0: i32) !i32 {
+    if (@import("../../platform/api.zig").hosted) return editorShortcuts(p, y0);
     var y = try settings_modes.drawShortcuts(p.ui, p.cx, y0, p.col_w, &p.st.modes);
     y = try editorShortcuts(p, y);
     return fixedKeys(p, y);

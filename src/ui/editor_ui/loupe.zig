@@ -10,6 +10,7 @@
 //! was. The wheel (and - =) zoom it, C copies the colour
 //! (editor/loupe_input.zig, which also feeds it Ctrl).
 
+const image_hit = @import("../editor/hit.zig");
 const std = @import("std");
 const sys = @import("../../platform/api.zig").sys;
 const render = @import("../../gfx/render.zig");
@@ -164,7 +165,7 @@ pub fn sync(ed: *Editor) void {
 /// What it looks at now: the edge being nudged or dragged (a new
 /// selection's moving corner), else the pixel under the pointer.
 fn look(ed: *const Editor, nudge: bool) Look {
-    const q = clampImg(ed, ed.imgAt(ed.mouse));
+    const q = image_hit.clampImg(ed, ed.imgAt(ed.mouse));
     if (nudge) {
         const s = ed.doc.sel.?.normalized();
         return .{ .at = shapes_mod.handleFocus(s, ed.loupe.nudge.?, q), .edge = true };
@@ -314,14 +315,6 @@ fn grown(r: Rect, anchor: Point, k: f64) Rect {
     const x1 = anchor.x + scale.px(r.right() - anchor.x, k);
     const y1 = anchor.y + scale.px(r.bottom() - anchor.y, k);
     return .fromEdges(x0, y0, x1, y1);
-}
-
-/// `p` on the picture's pixel corners (where a selection's edge can be).
-fn clampImg(ed: *const Editor, p: Point) Point {
-    return .{
-        .x = std.math.clamp(p.x, 0, @as(i32, @intCast(ed.img.width))),
-        .y = std.math.clamp(p.y, 0, @as(i32, @intCast(ed.img.height))),
-    };
 }
 
 /// The colour of the pixel it looks at (null off the picture).

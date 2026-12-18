@@ -57,6 +57,10 @@ fn replaceDocument(ed: *Editor, img: png.Image) !void {
 /// Pin the export to the screen (`shotlet pin`), and close; annotating
 /// a pin, that pin takes it.
 pub fn pinExport(ed: *Editor) !void {
+    if (@import("../../platform/api.zig").hosted) {
+        ed.win.pin_requested = true;
+        return ed.finish(.cancel);
+    }
     const env = ed.tools.env orelse return error.NoEnvironment;
     const data = try ed.exportPng();
     defer ed.alloc.free(data);

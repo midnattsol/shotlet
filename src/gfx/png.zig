@@ -10,6 +10,7 @@
 //! differences) and, for large images, deflates bands of rows on several
 //! threads, joining them into one zlib stream.
 
+const std = @import("std");
 const dec = @import("png/decode.zig");
 const enc = @import("png/encode.zig");
 
@@ -22,6 +23,13 @@ pub const decodeInto = dec.decodeInto;
 pub const EncodeOptions = enc.EncodeOptions;
 pub const encode = enc.encode;
 pub const encodeWith = enc.encodeWith;
+
+/// Load a PNG using the standard I/O implementation of the host.
+pub fn readFile(gpa: std.mem.Allocator, io: std.Io, path: []const u8) !Image {
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(512 * 1024 * 1024));
+    defer gpa.free(bytes);
+    return decode(gpa, bytes);
+}
 
 comptime {
     _ = @import("png/chunks.zig");

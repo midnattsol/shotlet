@@ -76,7 +76,9 @@
         "src",
         "LICENSE",
         "README.md",
-        "shotlet.desktop",
-        "shotlet.svg",
+        "io.github.midnattsol.Shotlet.desktop",
+        "assets",
+        "tools",
+        "gnome-extension",
     },
 }

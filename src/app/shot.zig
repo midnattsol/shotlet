@@ -251,7 +251,7 @@ fn editOnce(gpa: std.mem.Allocator, env: Env, bus: *desktop.Bus, cfg: *config.Co
     const ctx: mode_flow.Ctx = .{ .gpa = gpa, .env = env, .bus = bus, .cfg = cfg, .win = win };
     ed.capmode = .{ .on = edit.modes, .windows = edit.windows, .window_ok = edit.window_ok, .screen_in_place = edit.modes and mode_flow.screenOpensEditor(ctx) };
     defer ed.deinit();
-    if (reopen) |r| try restoreReopened(gpa, &ed, r);
+    if (reopen) |r| try ed.restore(r.doc);
     while (true) {
         const result = try ed.run();
         if (reopen == null) @import("editor_prefs.zig").remember(gpa, env, cfg, &ed);
@@ -292,34 +292,7 @@ fn configureEditor(ed: *editor_mod.Editor, bus: *desktop.Bus, cfg: *const config
     theme.watch(bus) catch {};
     ed.bus = bus;
     if (smoke_ms > 0) ed.smoke_deadline_ms = sys.monoMs() + smoke_ms;
-    ed.cfg_thickness = cfg.default_thickness;
-    ed.color_idx = cfg.default_color;
-    ed.binds = cfg.binds;
-    ed.loupe.mode = cfg.loupe;
-    ed.loupe.zoom = cfg.loupe_zoom;
-    ed.beautify = .{
-        .enabled = cfg.beautify_always,
-        .bg = cfg.beautify_background,
-        .padding = cfg.beautify_padding,
-        .rounded = cfg.beautify_corners,
-        .shadow = cfg.beautify_shadow,
-    };
-    ed.beautify_always = cfg.beautify_always;
-}
-
-/// A reopened capture: the shapes as they were, still editable.
-fn restoreReopened(gpa: std.mem.Allocator, ed: *editor_mod.Editor, r: Reopen) !void {
-    ed.show_hint = false;
-    ed.loupe.hint.due = false;
-    ed.beautify = r.doc.beautify;
-    ed.doc.sel = r.doc.sel orelse ed.doc.imageRect();
-    for (r.doc.shapes.items) |*s| {
-        var c = try s.clone(gpa);
-        ed.doc.shapes.append(gpa, c) catch |err| {
-            c.deinit(gpa);
-            return err;
-        };
-    }
+    ed.applySettings(cfg);
 }
 
 /// What happens after the editor closed with a result.

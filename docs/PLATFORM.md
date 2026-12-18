@@ -1,9 +1,143 @@
 # Platform layer
 
-Shotlet runs on Linux only today, but the code is split so that a Windows
-or macOS port is a new directory under `src/platform/`, not a rewrite of
-the editor. This note is the map: what is portable, what is not, the
-seams between the two and how a backend is chosen.
+The full desktop application runs on Linux. Windows and macOS have a
+preview with native windows and the same editor, renderer and document model.
+
+## Capture preview
+
+With Zig 0.17, run `zig build -Doptimize=safe` on Windows or macOS.
+The executable is `zig-out/bin/shotlet.exe` on Windows and
+`zig-out/bin/shotlet` on macOS. Run it from that directory or put it
+on your PATH.
+
+```sh
+shotlet
+shotlet daemon
+shotlet settings --open
+shotlet history --browse
+shotlet window --edit
+shotlet screens --out desktop.png
+shotlet area --out region.png
+shotlet edit input.png --out annotated.png --history
+shotlet history
+shotlet pin annotated.png
+shotlet text
+shotlet scroll --region 20,30,640,480 --seconds 8 --edit
+shotlet record --select --gif --seconds 5 --out demo.gif
+shotlet record --region 20,30,640,480 --seconds 10 --out demo.mp4
+shotlet shot --edit --out annotated-screen.png
+shotlet shot --out screen.png
+shotlet shot --sel 20,30,640,480 --out region.png
+shotlet shot --from screen.png --sel 20,30,640,480 --out crop.png
+```
+
+Running without arguments captures the primary display and opens a window.
+Use `edit FILE` to annotate a PNG without accessing the screen. The `shot`
+command saves directly unless you pass `--edit`. With `--sel`, the initial
+crop uses physical pixels from the top left. The rectangle must overlap the
+image. Existing files are never replaced. Without `--out`, Shotlet uses
+`shotlet.png`, then `shotlet-1.png` and so on in the current directory.
+
+### Desktop features
+
+| Feature | Linux | Windows | macOS |
+| --- | --- | --- | --- |
+| Capture a display or select an area | Wayland | GDI, primary display | System screenshot tool, primary display |
+| Editor, annotation, undo and export | Shared | Shared | Shared |
+| Clipboard, Save As, floating pin | Wayland and portals | Win32 | AppKit |
+| Text recognition and sensitive data detection | Tesseract | Optional Tesseract | Optional Tesseract |
+| Window picker | Compositor dependent | Native menu, visible rectangle | System window selector |
+| All displays in one image | Desktop dependent | GDI virtual desktop | CoreGraphics |
+| Scroll capture | Manual or automatic, desktop dependent | Manual or wheel events | Manual or wheel events with Accessibility |
+| Recording | GIF and MP4, desktop controls | GIF and MP4, menu and CLI controls | GIF and MP4, menu and CLI controls |
+| MP4 audio | Desktop audio sources | DirectShow devices | AVFoundation devices |
+| History | Grid, OCR search and documents | Same grid, opt-in documents | Same grid, opt-in documents |
+| Preferences | Full Linux settings | Shared editor, history, shortcuts and recording pages | Same as Windows |
+| Menu and global shortcuts | Desktop dependent | Notification area, Ctrl+Shift | Menu bar, Command+Shift |
+
+Run `shotlet daemon` to keep the menu available. A selects an area,
+W chooses a window and F captures the primary display when pressed with
+the modifiers above. Use `--no-shortcuts` for the menu alone. Check
+`shotlet settings` for available preferences. For example, run
+`shotlet settings --set default_thickness=6` to change the stroke width.
+
+On Windows keep the selected window visible. Other windows covering it
+can appear in the capture. The two preview ports record and scroll on
+the primary display. Their menu and CLI provide recording controls.
+The Linux interactive recording overlay and shell integrations are
+specific to the Linux desktop.
+
+The table describes code paths. A cross-build does not verify permissions,
+native input, screen contents or frame rate on a particular desktop.
+
+### Window controls
+
+Use the editor toolbar or its Help menu. Ctrl+S saves, Ctrl+Shift+S chooses
+a new path, Enter copies, Ctrl+P pins the export and Esc cancels. On macOS
+Command also works as Ctrl. A pin stays above other windows until closed.
+The editor scales its preview and exports at the original resolution.
+
+Add `--history` to a PNG save to keep the export and a thumbnail.
+Enable history in Settings to also keep copied images. Run
+`shotlet history` for IDs, then `shotlet history ID` to reopen a capture.
+For editable annotations, use `shotlet edit input.png --editable-history`
+or `shotlet area --editable-history`. **This option keeps original pixels,
+including material hidden by redactions and a margin for image effects.**
+Ordinary history stores the flattened export. Saving a reopened capture
+creates a separate export. Enable editable history again to keep a new
+editable version.
+Files live under `%LOCALAPPDATA%/shotlet/history` or
+`~/Library/Application Support/shotlet/history` with the shared retention
+limits. Text capture needs Tesseract and language data. Library lookup
+checks the standard Tesseract-OCR folder under Program Files on Windows
+and Homebrew library directories on macOS.
+
+### Timed capture
+
+Scroll down gradually during `scroll`, keeping part of each view in the
+next one. Use `--region X,Y,W,H` in physical pixels to avoid fixed panels.
+For either scrolling or recording, use `--select` to choose a region in a
+frozen preview. Drag to select and release to start, or press Escape to
+cancel. The same actions are available from the desktop menu.
+
+For automatic scrolling, add `--auto` and keep the pointer inside the
+capture region. Release modifier keys first. Grant Accessibility access
+on macOS to send wheel events. The command stops after repeated unchanged
+views or at the time limit.
+
+Both commands start immediately and default to five seconds. Scrolling
+defaults to 12 samples per second. Recording uses the frame rate in
+Settings. GIF uses the built-in encoder. MP4 requires FFmpeg with libx264
+on PATH. Use a second terminal or the menu to control a recording.
+
+```sh
+shotlet record --mp4 --seconds 600 --out demo.mp4
+shotlet record --pause
+shotlet record --status
+shotlet record --resume
+shotlet record --stop
+```
+
+Use `record --discard` to cancel. Recording is silent unless you request
+audio. Use `--mic-device NAME` with a DirectShow device name on Windows
+or an AVFoundation audio index on macOS. On macOS, `--mic` selects the
+default input. System audio requires a configured loopback input.
+Pass its name or index with `--loopback-device`. Both inputs can be mixed.
+FFmpeg must support the relevant input driver and AAC. Allow microphone
+access for the recording process. With audio, temporary segments live
+under the user's Shotlet state directory until completion or cancellation.
+
+Windows reuses a GDI bitmap. macOS reads successive frames through
+CoreGraphics. Check Screen Recording permission for the launching app
+if macOS denies access. These commands require an interactive desktop.
+
+Cross-build into separate directories to preserve the Linux executable.
+
+```sh
+zig build -Dtarget=x86_64-windows -Doptimize=safe -p zig-out/ports/x86_64-windows
+zig build -Dtarget=aarch64-macos -Doptimize=safe -p zig-out/ports/aarch64-macos
+zig build -Dtarget=x86_64-macos -Doptimize=safe -p zig-out/ports/x86_64-macos
+```
 
 ## The rule
 
@@ -17,6 +151,11 @@ src/platform/api/       the seams' platform-neutral types (input events,
 src/platform/stub/      the contract: every declaration the core may use,
                         with its type and no behaviour; compiled by
                         `zig build check-portable`, never shipped
+src/capture_main.zig    shared command for the two capture previews
+src/ui/capture_editor.zig routes native events to ui/editor.zig
+src/platform/host/      shared windows, menus, recording, preferences and history
+src/platform/windows/   GDI capture and Win32 event loop
+src/platform/macos/     screencapture, CoreGraphics and AppKit event loop
 src/platform/linux/     the Linux backend: everything that speaks Wayland,
                         D-Bus, the portals, PipeWire, GNOME Shell, KWin,
                         wlroots or raw syscalls (the only place
@@ -34,38 +173,46 @@ never a file under `platform/linux/`, never `std.os.linux`, never the raw
 - `zig build check-layers` (tools/check-layers.sh) fails on any of those
   outside `src/platform/linux`, and on code there (not comments) that
   names Wayland or D-Bus, X keysyms or evdev codes (`KEY_*`, `BTN_*`),
-  or holds a GTK accelerator (`<Super>`). Its allowlist (tools/layers-allowlist.txt)
-  is empty and may only stay so. The e2e drivers' module root
+  or holds a GTK accelerator (`<Super>`). It also checks that only the capture
+  API imports the Windows and macOS implementations from outside their directories. The e2e drivers' module root
   (`src/e2e_module.zig`, Linux tooling) is the one file that takes the Linux
   plumbing, through `api.backend.native`. The other direction is not
   checked: the backend still imports a few core files for their types
   and helpers (`app/env.zig`, `app/config.zig`, `app/capture.zig`,
   `cli/out.zig`...).
-- `zig build check-portable` compiles the whole program and its tests
-  for `x86_64-windows` and `aarch64-macos` against the stub backend
-  (analysis only, nothing is emitted). It catches what text cannot, like
-  `std.DynLib` (no Windows support in std) or `c_ulong` being 32 bits.
+- `zig build check-portable` analyzes both capture ports and the complete
+  desktop program against its stub contract on Windows x64 and macOS arm64.
+  It runs the shared capture command on the host with a generated transparent
+  PNG. Tests cover cropping, history privacy, settings persistence, conflicting
+  controls, cleanup and overwrite protection.
+- `zig build check-host` replays synthetic editor input and frames on the
+  host without opening windows. It checks export, undo/redo, a 2x selection,
+  editable documents, pins, manual and automatic stitching and GIF output.
+  With FFmpeg and FFprobe it checks MP4 duration and, on Linux, H.264 and
+  AAC tracks from a synthetic microphone.
 
-CI also runs `zig test src/portable_tests.zig` natively on Windows and macOS.
-This subset exercises geometry, scaling, shortcuts, recording timing and
-local file URIs without a desktop session. Capturing, displaying windows
-and using the clipboard still require a backend for each system.
+CI builds the preview and runs the same file-based test on Windows and
+macOS. It also runs `zig test src/portable_tests.zig` for geometry, scaling,
+shortcuts, PNG encoding and decoding, recording timing and local file URIs.
+Real screen access and permission prompts need interactive testing.
 
 ## Backend selection
 
-- **Compile time, by OS.** `api.zig` switches on `builtin.os.tag`:
-  `.linux` is `linux/backend.zig`; any other OS stops there with one
-  error: `shotlet: no platform backend for windows yet. A port adds
-  src/platform/windows/backend.zig ...` (try `zig build
-  -Dtarget=x86_64-windows`). The `platform_options.stub` build option,
-  set only by check-portable, selects `stub/backend.zig` instead.
+- **Compile time, by OS.** The desktop program uses `src/platform/api.zig`
+  to select the Linux backend. Only the portability check selects the stub.
+  Windows and macOS builds use `src/capture_main.zig` and reach their
+  capture implementation through `src/platform/api/capture.zig`. They
+  reuse the desktop command parser, selection gestures, document history,
+  shape painter, geometry and PNG codec. The platform window provides its
+  available size, translates native events to shared keys and coordinates,
+  and displays the editor buffer. Keep tool behaviour in the shared editor.
 - **Plain declarations, no vtables.** A backend is a struct of
   declarations; the core calls them directly, so drawing, input and the
   event loop cost what they did when they called Wayland directly.
   Backend types (`Window`, `desktop.Bus`, `record.Stream`...) are
   used by value or pointer like any struct.
 - **The contract is checked.** `api/contract.zig` asserts at compile time
-  that the backend has every declaration the stub has, and every type
+  that the full desktop backend has every declaration the stub has, and every type
   there has the stub type's declarations and fields (a missing one is
   `platform contract: backend.window.Window.flush is missing from the
   backend`). Every function's signature is compared too: the same
@@ -74,7 +221,8 @@ and using the clipboard still require a backend for each system.
   `app/`...) must be the very same type; the backend's own types
   (`Window`, `desktop.Bus`...) are matched by name. The stub is the
   contract written down; check-portable proves the core uses nothing
-  beyond it.
+  beyond it. The native window builds use `checkHosted` for the subset of
+  services used by the shared editor.
 - **Run time, among Linux desktops: inside the backend**, as before. The
   GNOME Shell extension when it runs, the compositor directly (KWin's
   ScreenShot2, wlroots screencopy), then the ScreenCast portal over
@@ -159,11 +307,9 @@ recording picker's tooltips, log lines) that name GNOME.
 
 ## Porting
 
-A Windows or macOS backend is `src/platform/<os>/backend.zig` exporting
-every declaration of `stub/backend.zig`, plus one line in `api.zig`'s
-switch. Copy the stub and make it real, seam by seam; the contract check
-names whatever is still missing, and the build already knows the core
-compiles for the target (`zig build check-portable`). The behaviour a
-declaration must have is in the stub's doc comments and, in full, in the
-Linux implementation it mirrors (`linux/window.zig` describes surfaces,
-events and the input method; `linux/capture.zig` the capture chain).
+Use `platform/host` for services shared by both native windows. Put system
+calls in the corresponding platform directory. Keep editor commands and
+rendering in the existing UI modules. Extend `checkHosted` as each service
+lands and cover it in `check-host` or a native desktop test. The complete
+desktop contract in `stub/backend.zig` also covers the daemon, shell,
+multi-output capture, desktop settings and recording controls.

@@ -99,7 +99,7 @@ pub const Panel = struct {
         self.shown.deinit(self.gpa);
         self.search.deinit(self.gpa);
         self.win.deinit();
-        if (self.bus) |*b| b.deinit();
+        if (!@import("../../platform/api.zig").hosted) if (self.bus) |*b| b.deinit();
     }
 
     fn freeItems(self: *Panel) void {
@@ -177,6 +177,12 @@ pub const Panel = struct {
 
     fn actInner(self: *Panel, i: usize, a: Action) !void {
         const it = &self.items.items[i];
+        if (@import("../../platform/api.zig").hosted) {
+            if (a == .delete) return self.deleteEntry(it.entry.id.slice());
+            try @import("../../platform/host/panels.zig").action(self, it.entry.id.slice(), a);
+            if (a == .copy) self.say("Copied");
+            return;
+        }
         const e: deliver.Entry = .{ .root = self.root(), .id = it.entry.id.slice(), .meta = &it.entry.meta };
         switch (a) {
             .copy => {
@@ -188,17 +194,18 @@ pub const Panel = struct {
             .save => if (try e.save(self.ctx(), .folder)) self.say("Saved"),
             .annotate => if (it.entry.editable) e.edit(self.env),
             .pin => try e.pin(self.env),
-            .delete => {
-                try history.remove(self.root(), e.id);
-                log.info("deleted {s}", .{e.id});
-                self.selected = null;
-                try self.load();
-                try self.resize();
-            },
+            .delete => try self.deleteEntry(e.id),
         }
         self.dirty = true;
     }
 
+    fn deleteEntry(self: *Panel, id: []const u8) !void {
+        try history.remove(self.root(), id);
+        log.info("deleted {s}", .{id});
+        self.selected = null;
+        try self.load();
+        try self.resize();
+    }
     fn ctx(self: *Panel) deliver.Ctx {
         return .{ .gpa = self.gpa, .env = self.env, .cfg = &self.cfg, .bus = self.bus_(), .win = &self.win, .who = "history" };
     }

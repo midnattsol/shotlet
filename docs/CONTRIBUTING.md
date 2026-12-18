@@ -15,9 +15,9 @@ A pull request needs these to pass; CI runs them, and the release builds.
 ## How the code is laid out
 
 The editor, rendering, encoders, history and the rest are portable.
-Everything that speaks Wayland, D-Bus, portals, PipeWire or a particular
-desktop is in `src/platform/linux/`, and the rest reaches it only through
-`src/platform/api.zig`. [PLATFORM.md](PLATFORM.md) has the details.
+Linux desktop integration lives in `src/platform/linux/` behind
+`src/platform/api.zig`. Windows and macOS capture goes through
+`src/platform/api/capture.zig`. [PLATFORM.md](PLATFORM.md) has the details.
 
 | Folder | What is in it |
 | --- | --- |
@@ -56,16 +56,17 @@ Before writing a helper, look here:
 | Mutex and event | `src/sync.zig` |
 | Optional libraries | `src/optlib.zig` |
 | `file://` URIs | `src/uri.zig` |
-| Test helpers | `src/testutil.zig` |
+| Test helpers | `src/testutil.zig`, portable fixtures in `src/testdata.zig` |
 
 ## Rules the build checks
 
 | Step | Rule |
 | --- | --- |
 | `check-size` | no source file over 600 lines |
-| `check-layers` | only `src/platform/linux` touches the desktop |
+| `check-layers` | OS-specific capture code stays behind the platform API |
 | `check-tests` | every file's tests are reached (add yours to its folder's root: see the end of `src/main.zig`) |
-| `check-portable` | the core compiles for Windows and macOS |
+| `check-host` | native editor, editable history, HiDPI region selection, pin, automatic and manual scroll, GIF and optional FFmpeg replay |
+| `check-portable` | cross-platform build checks, host replay, PNG and history commands |
 
 Not checked, but please keep functions under 60 lines
 (`zig build long-fns` lists the longer ones).
@@ -118,3 +119,16 @@ Log lines go to stderr as `LEVEL: subsystem: message` (`src/logfmt.zig`).
 
 Pushing a tag such as `v0.1.0` builds and publishes that version. Other
 builds take theirs from git (`tools/version.zig`).
+
+## Release packages
+
+Run the Release workflow manually on the intended commit to test packaging
+without publishing. A push of a stable version tag such as `v0.1.0` runs the
+same checks and publishes all eight files with SHA256SUMS. The version must
+be at least the version in build.zig.zon.
+
+The Linux job needs dpkg-deb and rpmbuild. The Windows job builds with
+`-Ddesktop=true` to avoid a console window, then installs and removes the
+NSIS package on an empty runner. The macOS job uses lipo, iconutil, codesign
+and hdiutil. Icon resources come from assets/icon.png. Regenerate the Windows
+icon after a change with `convert assets/icon.png -define icon:auto-resize=256,128,64,48,32,24,16 assets/shotlet.ico`.

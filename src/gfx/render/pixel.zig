@@ -3,13 +3,7 @@
 
 const Canvas = @import("../render.zig").Canvas;
 
-/// f64 -> i32 for pixel coordinates: clamps far-off (and NaN) values to
-/// +-1e9 so callers never hit an out-of-range @intFromFloat.
-pub fn toI32(v: f64) i32 {
-    if (!(v > -1e9)) return -1_000_000_000;
-    if (v > 1e9) return 1_000_000_000;
-    return @intFromFloat(v);
-}
+pub const toI32 = @import("../../geom.zig").pixelCoord;
 
 /// Exact x/255 for x <= 65407, without a division.
 inline fn div255(x: u32) u32 {

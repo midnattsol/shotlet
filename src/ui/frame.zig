@@ -94,6 +94,7 @@ pub const Frame = struct {
 
     /// Only the content is the window: for snapping, tiling and input.
     fn syncGeometry(self: *Frame, win: *Window) !void {
+        if (@import("../platform/api.zig").hosted) return;
         const s = win.surfaceList()[0];
         const g: Geom = .{ .w = s.logical_w, .h = s.logical_h, .bare = bare(win) };
         if (std.meta.eql(g, self.geom)) return;

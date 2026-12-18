@@ -17,7 +17,7 @@ const Rect = shapes.Rect;
 
 pub const Purpose = enum { copy_text, redact };
 
-pub const install_hint = "Needs Tesseract: apt install tesseract-ocr, dnf install tesseract or pacman -S tesseract";
+pub const install_hint = if (@import("../../platform/api.zig").hosted) "Install Tesseract 5 and its language data for text recognition" else "Needs Tesseract: apt install tesseract-ocr, dnf install tesseract or pacman -S tesseract";
 
 pub const Job = struct {
     thread: ?std.Thread = null,
@@ -60,7 +60,7 @@ pub fn start(ed: *Editor, purpose: Purpose) !void {
     ed.needs_render = true;
     if (job.thread != null) return;
     if (!ocr.available()) {
-        log.warn("text recognition: no libtesseract. Debian/Ubuntu: apt install tesseract-ocr; Fedora: dnf install tesseract; Arch: pacman -S tesseract", .{});
+        log.warn("{s}", .{install_hint});
         ed.tools.toast.show(.problem, install_hint, 6000);
         return;
     }
@@ -121,7 +121,7 @@ fn copyText(ed: *Editor, words: []const page_mod.Word) !void {
     ed.tools.toast.show(.done, say, 2400);
     if (ed.tools.text_capture) {
         // done: a toast of its own says so once the editor is gone
-        if (ed.tools.env) |env| @import("../../app/report.zig").done(env, "Copied", first);
+        if (!@import("../../platform/api.zig").hosted) if (ed.tools.env) |env| @import("../../app/report.zig").done(env, "Copied", first);
         ed.finish(.copied);
     }
 }

@@ -106,7 +106,7 @@ fn writeIdat(gpa: std.mem.Allocator, out: *std.ArrayList(u8), bands: []Band, def
 }
 
 const decode = @import("decode.zig").decode;
-const screenLike = @import("../../testutil.zig").screenLike;
+const screenLike = @import("../../testdata.zig").screenLike;
 
 test "png roundtrip" {
     const gpa = std.testing.allocator;

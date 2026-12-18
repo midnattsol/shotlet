@@ -20,6 +20,21 @@ pub fn check(comptime Backend: type) void {
     checkType(stub, Backend, "backend");
 }
 
+/// Enforce the editor-facing part of the contract for a native host.
+/// The desktop daemon and compositor interfaces are outside this subset.
+pub fn checkHosted(comptime Backend: type) void {
+    @setEvalBranchQuota(200_000);
+    checkType(stub.fonts, Backend.fonts, "backend.fonts");
+    checkType(stub.ocr, Backend.ocr, "backend.ocr");
+    checkType(stub.window.Surface, Backend.window.Surface, "backend.window.Surface");
+    inline for (.{ "surfaceList", "backBufferOf", "presentSurface", "setCursor", "setTextInput", "preedit", "setClipboardImage", "setClipboardText", "clipboardText" }) |name| {
+        checkFn(@TypeOf(@field(stub.window.Window, name)), @TypeOf(@field(Backend.window.Window, name)), "backend.window.Window." ++ name);
+    }
+    inline for (.{ "monoMs", "monoNs", "realtimeMs", "realtimeSec", "getRandom", "futexWait", "futexWake", "mapFile", "unmapFile", "readFileAlloc" }) |name| {
+        checkFn(@TypeOf(@field(stub.sys, name)), @TypeOf(@field(Backend.sys, name)), "backend.sys." ++ name);
+    }
+}
+
 fn checkType(comptime Want: type, comptime Have: type, comptime path: []const u8) void {
     if (@typeInfo(Want) == .@"struct") {
         inline for (std.meta.fieldNames(Want)) |f| if (!hasMember(Have, f))
@@ -75,6 +90,10 @@ fn sameType(comptime W: ?type, comptime H: ?type) bool {
     const w = W orelse return H == null;
     const h = H orelse return false;
     if (w == h) return true;
+    if (w == stub.window.Surface and @typeInfo(h) == .@"struct") {
+        inline for (std.meta.fieldNames(w)) |field| if (!@hasField(h, field)) return false;
+        return true;
+    }
     return switch (@typeInfo(w)) {
         .pointer => |p| @typeInfo(h) == .pointer and @typeInfo(h).pointer.size == p.size and
             @typeInfo(h).pointer.attrs.@"const" == p.attrs.@"const" and sameType(p.child, @typeInfo(h).pointer.child),

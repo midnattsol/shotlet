@@ -12,9 +12,9 @@ const builtin = @import("builtin");
 const options = @import("platform_options");
 const contract = @import("api/contract.zig");
 
-/// The selected backend: Linux, or the compile-only stub that
-/// `zig build check-portable` builds the core against.
-pub const backend = if (options.stub) @import("stub/backend.zig") else switch (builtin.os.tag) {
+/// Native window hosts implement the shared editor subset of the desktop contract.
+pub const hosted = options.hosted;
+pub const backend = if (hosted) @import("host/backend.zig") else if (options.stub) @import("stub/backend.zig") else switch (builtin.os.tag) {
     .linux => @import("linux/backend.zig"),
     else => @compileError("shotlet: no platform backend for " ++ @tagName(builtin.os.tag) ++
         " yet. A port adds src/platform/" ++ @tagName(builtin.os.tag) ++
@@ -22,7 +22,7 @@ pub const backend = if (options.stub) @import("stub/backend.zig") else switch (b
 };
 
 comptime {
-    contract.check(backend);
+    if (hosted) contract.checkHosted(backend) else contract.check(backend);
 }
 
 /// Clocks, files, directories, pipes and local sockets.

@@ -167,3 +167,36 @@ test "the hand closes while held" {
     try std.testing.expectEqual(Cursor.grab, Cursor.hand(false));
     try std.testing.expectEqual(Cursor.grabbing, Cursor.hand(true));
 }
+
+/// One surface of a window: its buffer and logical size, scale, and
+/// for one per output, that output's logical rectangle.
+pub const SoftwareSurface = struct {
+    /// buffer pixels
+    width: u32 = 0,
+    height: u32 = 0,
+    /// effective scale * 120
+    scale120: u32 = 120,
+    /// size in logical pixels
+    logical_w: u32 = 0,
+    logical_h: u32 = 0,
+    /// openOutputs(): the output's logical rectangle; zero otherwise
+    x: i32 = 0,
+    y: i32 = 0,
+    out_w: u32 = 0,
+    out_h: u32 = 0,
+    /// the output it is fullscreen on (Output.id); 0: the platform picks
+    output: u32 = 0,
+    frame_pending: bool = false,
+    configured: bool = false,
+    alive: bool = false,
+    maximized: bool = false,
+    /// the compositor has it fullscreen or tiled against a screen edge:
+    /// like `maximized`, it fixes the size and edges, so a window drawing
+    /// its own frame draws it square and without a shadow (ui/frame.zig)
+    tiled: bool = false,
+    transparent: bool = false,
+    fullscreen: bool = false,
+    /// which of its two buffers backBufferOf gave last (damage is kept
+    /// per buffer)
+    cur_buf: usize = 0,
+};

@@ -15,6 +15,14 @@
 
 const std = @import("std");
 
+/// f64 -> i32 for pixel coordinates: clamps far-off (and NaN) values to
+/// +-1e9 so callers never hit an out-of-range @intFromFloat.
+pub fn pixelCoord(v: f64) i32 {
+    if (!(v > -1e9)) return -1_000_000_000;
+    if (v > 1e9) return 1_000_000_000;
+    return @intFromFloat(v);
+}
+
 pub const Point = struct { x: i32, y: i32 };
 
 pub const Rect = struct {

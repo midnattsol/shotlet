@@ -99,6 +99,7 @@ pub const NewEntry = struct {
     width: u32,
     height: u32,
     doc: ?[]const u8 = null,
+    source_png: ?[]const u8 = null,
     extras: []const history.NewEntry.Extra = &.{},
 };
 
@@ -109,7 +110,7 @@ pub fn store(gpa: std.mem.Allocator, env: Env, cfg: *const config.Config, e: New
     k.root_len = (try rootFor(cfg, env, &k.root_buf)).len;
     const thumb = try thumbPng(gpa, e.pixels, e.width, e.height);
     defer gpa.free(thumb);
-    k.id = try history.create(gpa, k.root(), .{ .meta = e.meta, .image_png = e.image_png, .thumb_png = thumb, .doc = e.doc, .extras = e.extras });
+    k.id = try history.create(gpa, k.root(), .{ .meta = e.meta, .image_png = e.image_png, .thumb_png = thumb, .doc = e.doc, .source_png = e.source_png, .extras = e.extras });
     return k;
 }
 
@@ -157,7 +158,7 @@ fn previousAt(gpa: std.mem.Allocator, root: []const u8, id: []const u8) ?[2]i32 
 }
 
 /// `crop` of `src` as a PNG.
-fn encodeCrop(gpa: std.mem.Allocator, src: *const png.Image, crop: shapes.Rect) ![]u8 {
+pub fn encodeCrop(gpa: std.mem.Allocator, src: *const png.Image, crop: shapes.Rect) ![]u8 {
     const cw: u32 = @intCast(crop.w);
     const ch: u32 = @intCast(crop.h);
     const px = try gpa.alloc(u32, @as(usize, cw) * ch);
@@ -166,11 +167,11 @@ fn encodeCrop(gpa: std.mem.Allocator, src: *const png.Image, crop: shapes.Rect) 
         const off = (@as(usize, @intCast(crop.y)) + y) * src.width + @as(usize, @intCast(crop.x));
         @memcpy(px[y * cw ..][0..cw], src.pixels[off..][0..cw]);
     }
-    return png.encode(gpa, px, cw, ch);
+    return png.encodeWith(gpa, px, cw, ch, .{ .alpha = .auto });
 }
 
 /// The document as annot text, shapes relative to the cropped source.
-fn docRelativeTo(gpa: std.mem.Allocator, d: *const doc_mod.Document, crop: shapes.Rect, beautify: doc_mod.Beautify) ![]u8 {
+pub fn docRelativeTo(gpa: std.mem.Allocator, d: *const doc_mod.Document, crop: shapes.Rect, beautify: doc_mod.Beautify) ![]u8 {
     var moved: std.ArrayList(shapes.Shape) = .empty;
     defer {
         for (moved.items) |*s| s.deinit(gpa);

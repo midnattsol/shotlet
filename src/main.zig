@@ -16,7 +16,7 @@ pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
     // help, the version and mistyped command lines need no session
-    const parsed = switch (try front.handle(arena, args, nonEmpty(init.environ_map.get("NO_COLOR")) != null)) {
+    const parsed = switch (try front.handle(arena, args, switches.nonEmpty(init.environ_map.get("NO_COLOR")) != null)) {
         .run => |p| p,
         .exit => |code| std.process.exit(code),
     };
@@ -53,11 +53,6 @@ fn readEnv(arena: std.mem.Allocator, init: std.process.Init) !Env {
         .envp = proc.processEnv(init.minimal.environ),
         .tz = vars.get("TZ"),
     };
-}
-
-fn nonEmpty(v: ?[]const u8) ?[]const u8 {
-    const s = v orelse return null;
-    return if (s.len == 0) null else s;
 }
 
 // The test root, the one `test {}` that reaches other files. Every folder

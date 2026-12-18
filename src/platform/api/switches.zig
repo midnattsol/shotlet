@@ -125,7 +125,7 @@ pub fn set(s: Switches) void {
     current = s;
 }
 
-fn nonEmpty(v: ?[]const u8) ?[]const u8 {
+pub fn nonEmpty(v: ?[]const u8) ?[]const u8 {
     const s = v orelse return null;
     return if (s.len == 0) null else s;
 }

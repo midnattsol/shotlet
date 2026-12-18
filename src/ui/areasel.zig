@@ -28,7 +28,7 @@
 
 const std = @import("std");
 const geom = @import("../geom.zig");
-const window = @import("../platform/api.zig").window;
+const window = @import("../platform/api/window.zig");
 const handles = @import("shapes/handles.zig");
 const dragCorners = @import("drag.zig").dragCorners;
 const selchrome = @import("selchrome.zig");

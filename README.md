@@ -13,7 +13,29 @@ A fast screenshot tool for **Linux on Wayland**: capture, annotate, copy.
 Built for GNOME first, and it works on KDE Plasma, Sway, Hyprland and any
 compositor with the standard portals.
 
-## Install
+The experimental [Windows and macOS builds](docs/PLATFORM.md#capture-preview)
+share the editor, settings pages, history grid, scroll stitching and video
+timing with Linux. They include native capture menus and global shortcuts.
+See the [platform table](docs/PLATFORM.md#desktop-features) for device
+requirements and differences between desktops.
+
+## Downloads
+
+Choose a package from [GitHub Releases](https://github.com/midnattsol/shotlet/releases).
+Each release includes SHA256SUMS for the installers and archives.
+
+| Platform | Install | Remove |
+| --- | --- | --- |
+| Linux x86_64 or ARM64 | Install the matching DEB or RPM with your package manager, or extract the tarball and run `./install.sh` | Remove the package or run `./uninstall.sh` from the tarball |
+| Windows x64 (preview) | Run Setup and open Shotlet in Start to show the tray icon | Uninstall Shotlet from Installed apps |
+| macOS Intel or Apple Silicon (preview) | Open the DMG, drag Shotlet to Applications and launch it for the menu bar | Quit Shotlet and move the app to Trash |
+
+The Windows installer has no publisher signature. The macOS application has
+an ad hoc signature and is not notarized. The OS may block these preview
+builds. Recording MP4 requires FFmpeg. For audio, permissions and device
+selection, see [platform support](docs/PLATFORM.md#timed-capture).
+
+## Build and install on Linux
 
 Needs Zig 0.17 to build, and a Wayland session with xdg-desktop-portal.
 

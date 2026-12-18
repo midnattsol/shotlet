@@ -3,8 +3,7 @@
 # check; build.zig reads the limits for its step descriptions.
 # Run from the repository root.
 
-# no source file may grow past this many lines (tools/size-allowlist.txt
-# lists the ones still over it)
+# no source file may grow past this many lines
 size_limit=600
 # functions should stay within this many lines (tools/long-fns.sh)
 fn_limit=60

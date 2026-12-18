@@ -5,19 +5,9 @@
 const std = @import("std");
 const sys = @import("sys.zig");
 
-/// The environment handed to children (envp).
-pub const Envp = [*:null]const ?[*:0]const u8;
-
-pub const Pipes = struct {
-    stdin: bool = false,
-    /// Best-effort pipe size for high-throughput streams.
-    stdin_capacity: ?usize = null,
-    stdout: bool = false,
-    /// a second input, read by the child as fd 3 (`pipe:3`)
-    fd3: bool = false,
-    /// keep stderr (else discarded)
-    stderr: bool = false,
-};
+const types = @import("../api/proc.zig");
+pub const Envp = types.Envp;
+pub const Pipes = types.Pipes;
 
 pub const Child = struct {
     pid: i32,
@@ -63,7 +53,7 @@ pub fn spawn(argv: []const ?[*:0]const u8, envp: Envp, pipes: Pipes) error{ TooM
 }
 
 /// Run to completion, collecting stdout (at most `max` bytes).
-pub fn output(gpa: std.mem.Allocator, argv: []const ?[*:0]const u8, envp: Envp, max: usize, timeout_ms: i64) error{ TooManyArgs, ForkFailed, SyscallFailed, TooMuchOutput, OutOfMemory }!struct { status: ?u8, out: []u8 } {
+pub fn output(gpa: std.mem.Allocator, argv: []const ?[*:0]const u8, envp: Envp, max: usize, timeout_ms: i64) error{ TooManyArgs, ForkFailed, SyscallFailed, TooMuchOutput, OutOfMemory }!types.Output {
     _ = .{ gpa, argv, envp, max, timeout_ms };
     return error.ForkFailed;
 }

@@ -103,7 +103,7 @@ fn onPress(self: *Panel, bx: f64, by: f64) !bool {
     const y: i32 = @intFromFloat(by / self.k() - pad);
     const t = hovered(self);
     self.click.down(t, bx, by);
-    if (t == null and y < inset + header_h + 4) try self.win.startMoveOf(0);
+    if (!@import("../../platform/api.zig").hosted and t == null and y < inset + header_h + 4) try self.win.startMoveOf(0);
     return true;
 }
 

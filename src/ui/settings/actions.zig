@@ -15,6 +15,7 @@ const steps = @import("../settings_steps.zig");
 const model = @import("model.zig");
 const App = @import("app.zig").App;
 
+const hosted = @import("../../platform/api.zig").hosted;
 const Hit = model.Hit;
 
 /// Perform a control's action. Returns true when the window should close.
@@ -27,18 +28,18 @@ pub fn activate(app: *App, hit: Hit) bool {
     }
     switch (hit) {
         .view => |v| showView(st, v),
-        .forget_monitors => forgetMonitors(app),
-        .reset_permissions => @import("permissions.zig").resetAll(app),
-        .choose_folder => chooseFolder(app),
+        .forget_monitors => if (!hosted) forgetMonitors(app),
+        .reset_permissions => if (!hosted) @import("permissions.zig").resetAll(app),
+        .choose_folder => if (!hosted) chooseFolder(app),
         .bind => |action| {
             st.recording = if (st.recording == action) null else action;
             st.dirty = true;
         },
-        .open_history => relaunch.history(st.env),
+        .open_history => if (hosted) @import("../../platform/host/menu.zig").openHistory() else relaunch.history(st.env),
         .clear_history => clearHistory(app),
-        .integration_enable => enableIntegration(app),
+        .integration_enable => if (!hosted) enableIntegration(app),
         .mode => |h| {
-            settings_modes.activate(h, &st.modes, app.alloc, st.env);
+            if (!hosted) settings_modes.activate(h, &st.modes, app.alloc, st.env);
             st.dirty = true;
         },
         .win_close => {

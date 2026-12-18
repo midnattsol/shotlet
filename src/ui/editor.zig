@@ -226,6 +226,38 @@ pub const Editor = struct {
     /// Ease back to the plain capture before the window goes away.
     pub const fadeOut = fade.out;
 
+    /// A reopened capture: the shapes as they were, still editable.
+    pub fn restore(ed: *Editor, doc: *const @import("../app/annot.zig").Doc) !void {
+        const gpa = ed.alloc;
+        ed.show_hint = false;
+        ed.loupe.hint.due = false;
+        ed.beautify = doc.beautify;
+        ed.doc.sel = doc.sel orelse ed.doc.imageRect();
+        for (doc.shapes.items) |*s| {
+            var c = try s.clone(gpa);
+            ed.doc.shapes.append(gpa, c) catch |err| {
+                c.deinit(gpa);
+                return err;
+            };
+        }
+    }
+
+    pub fn applySettings(ed: *Editor, cfg: *const config.Config) void {
+        ed.cfg_thickness = cfg.default_thickness;
+        ed.color_idx = cfg.default_color;
+        ed.binds = cfg.binds;
+        ed.loupe.mode = cfg.loupe;
+        ed.loupe.zoom = cfg.loupe_zoom;
+        ed.beautify = .{
+            .enabled = cfg.beautify_always,
+            .bg = cfg.beautify_background,
+            .padding = cfg.beautify_padding,
+            .rounded = cfg.beautify_corners,
+            .shadow = cfg.beautify_shadow,
+        };
+        ed.beautify_always = cfg.beautify_always;
+    }
+
     pub fn init(gpa: std.mem.Allocator, win: *Window, img: *const png.Image) Editor {
         return .{ .alloc = gpa, .win = win, .img = img, .doc = doc_mod.Document.init(gpa, img.width, img.height), .dim_keep = dim.keepFor(img.pixels, img.width, img.height) };
     }

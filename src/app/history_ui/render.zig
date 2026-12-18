@@ -69,6 +69,11 @@ pub fn render(self: *Panel) !void {
         fui.notice(&cv, area, word, kk, self.th);
     }
 
+    if (@import("../../platform/api.zig").hosted) {
+        if (pw != bw) return error.ScreenTooSmall;
+        @memcpy(px[0..panel.len], panel);
+        return floatwin.presentStraight(&self.win, px);
+    }
     const o = s(pad, kk);
     fui.place(.{ .px = px, .w = bw, .h = bh }, .{ .px = panel, .w = pw, .h = ph }, .{ o, o }, 14 * kk, self.th.card_shadow, kk);
     try floatwin.presentStraight(&self.win, px);
@@ -95,7 +100,7 @@ fn drawSearch(self: *const Panel, cv: *Canvas, kk: f64, op: Opaque) void {
     const tx = s(inset + 32, kk);
     const ty = y + @divTrunc(s(field_h, kk) - text.height(fs), 2);
     if (self.search.items.len == 0) {
-        const hint = if (self.searchable) "Search text in captures" else "Search needs Tesseract (not installed)";
+        const hint = if (self.searchable) "Search text in captures" else "OCR unavailable";
         // the reason stays legible: it is all the field has to say
         text.draw(cv, tx, ty, fs, op.muted, hint);
     } else {
@@ -172,7 +177,7 @@ fn drawActions(self: *const Panel, cv: *Canvas, it: *const Item, kk: f64, op: Op
     for (layout.action_names, 0..) |name, i| {
         const r = self.actionRect(i);
         const cx = (ff(r.x) + ff(r.w) / 2) * kk;
-        const dim = i == 2 and !it.entry.editable;
+        const dim = !@import("../../platform/api.zig").hosted and i == 2 and !it.entry.editable;
         const color = if (dim) op.line else if (self.hover_action == i) op.accent else op.fg;
         icons.drawAt(cv, layout.action_icons[i], cx, (ff(r.y) + 13) * kk, 16 * kk, .{}, color);
         fui.textCentered(cv, scale.rect(.{ .x = r.x, .y = r.y + 24, .w = r.w, .h = 14 }, kk), 10 * kk, if (dim) op.line else op.muted, .regular, name);

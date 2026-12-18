@@ -361,7 +361,7 @@ inline fn convertRow(line: []const u8, out: []u32, color_type: u8, bps: usize, p
 
 const encode = @import("encode.zig").encode;
 const helpers = @import("testutil.zig");
-const testutil = @import("../../testutil.zig");
+const testutil = @import("../../testdata.zig");
 const screenLike = testutil.screenLike;
 const fuzzDecode = helpers.fuzzDecode;
 const buildTestPng = helpers.buildTestPng;

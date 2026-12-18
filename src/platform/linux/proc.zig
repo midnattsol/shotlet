@@ -7,18 +7,9 @@ const log = std.log.scoped(.proc);
 const sys = @import("sys.zig");
 const linux = std.os.linux;
 
-pub const Envp = [*:null]const ?[*:0]const u8;
-
-pub const Pipes = struct {
-    stdin: bool = false,
-    /// Best-effort pipe size for high-throughput streams.
-    stdin_capacity: ?usize = null,
-    stdout: bool = false,
-    /// a second input, read by the child as fd 3 (`pipe:3`)
-    fd3: bool = false,
-    /// keep stderr (else /dev/null)
-    stderr: bool = false,
-};
+const types = @import("../api/proc.zig");
+pub const Envp = types.Envp;
+pub const Pipes = types.Pipes;
 
 pub const Child = struct {
     pid: i32,
@@ -199,7 +190,7 @@ pub fn hwEncodeDevices(buf: *[2][:0]const u8) []const [:0]const u8 {
 
 /// Run to completion, collecting stdout (at most `max` bytes, else
 /// error.TooMuchOutput); killed once `timeout_ms` has passed.
-pub fn output(gpa: std.mem.Allocator, argv: []const ?[*:0]const u8, envp: Envp, max: usize, timeout_ms: i64) !struct { status: ?u8, out: []u8 } {
+pub fn output(gpa: std.mem.Allocator, argv: []const ?[*:0]const u8, envp: Envp, max: usize, timeout_ms: i64) !types.Output {
     var c = try spawn(argv, envp, .{ .stdout = true });
     errdefer c.kill();
     const deadline = sys.monoMs() + timeout_ms;

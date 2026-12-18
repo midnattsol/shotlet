@@ -13,7 +13,8 @@
 //!   ff(v) f64                 an integer as f64
 
 const std = @import("std");
-const Rect = @import("../geom.zig").Rect;
+const geom = @import("../geom.zig");
+const Rect = geom.Rect;
 
 /// The factor from logical to physical pixels.
 pub fn of(scale120: u32) f64 {
@@ -31,7 +32,7 @@ pub inline fn ff(v: anytype) f64 {
 
 /// The logical length `v` (int or float) in physical pixels, rounded.
 pub inline fn px(v: anytype, k: f64) i32 {
-    return toI32(@round(ff(v) * k));
+    return geom.pixelCoord(@round(ff(v) * k));
 }
 
 /// The logical rect `r` in physical pixels, by its edges: two rects that
@@ -43,13 +44,7 @@ pub fn rect(r: Rect, k: f64) Rect {
 /// The physical coordinate `v` (a pointer position) in logical pixels:
 /// the logical pixel it falls in (floored, also below zero).
 pub fn toLogical(v: f64, k: f64) i32 {
-    return toI32(@floor(v / k));
-}
-
-fn toI32(v: f64) i32 {
-    if (!(v > -1e9)) return -1_000_000_000;
-    if (v > 1e9) return 1_000_000_000;
-    return @intFromFloat(v);
+    return geom.pixelCoord(@floor(v / k));
 }
 
 const testing = std.testing;

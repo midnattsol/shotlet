@@ -1,2 +1,0 @@
-# Files outside src/platform/linux that still import it (see
-# tools/check-layers.sh). Only removals; never add one.

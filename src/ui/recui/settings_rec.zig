@@ -50,17 +50,19 @@ pub fn step(steps: []const u32, v: u32, up: bool) u32 {
 pub fn draw(ui: *settings.Ui, s: *const config.Record, cx: i32, y0: i32, col_w: i32) !i32 {
     const rh = ui.sc(theme_mod.row_h);
     var y = try settings.groupTitle(ui, cx, y0, col_w, "Recording", null);
-    var card = settings.beginCard(ui, cx, y, col_w, 4 * rh);
+    const hosted = @import("../../platform/api.zig").hosted;
+    var card = settings.beginCard(ui, cx, y, col_w, if (hosted) 3 * rh else 4 * rh);
     var buf: [32]u8 = undefined;
-    try stepRow(ui, &card, "Format", "Also on the bar when you choose the area", if (s.format == .mp4) "MP4 video" else "GIF", .fmt_minus, .fmt_plus);
+    try stepRow(ui, &card, "Format", if (hosted) null else "Also on the bar when you choose the area", if (s.format == .mp4) "MP4 video" else "GIF", .fmt_minus, .fmt_plus);
     try stepRow(ui, &card, "Video frame rate", null, std.fmt.bufPrint(&buf, "{d} fps", .{s.fps}) catch "?", .fps_minus, .fps_plus);
     try stepRow(ui, &card, "Video quality", "Higher: larger files", @tagName(s.quality), .q_minus, .q_plus);
-    try stepRow(ui, &card, "Countdown", "Click it to start at once", if (s.countdown == 0) "None" else std.fmt.bufPrint(&buf, "{d} s", .{s.countdown}) catch "?", .cd_minus, .cd_plus);
+    if (!hosted) try stepRow(ui, &card, "Countdown", "Click it to start at once", if (s.countdown == 0) "None" else std.fmt.bufPrint(&buf, "{d} s", .{s.countdown}) catch "?", .cd_minus, .cd_plus);
     y = settings.endCard(&card) + ui.sc(26);
 
     y = try settings.groupTitle(ui, cx, y, col_w, "GIF", null);
-    card = settings.beginCard(ui, cx, y, col_w, 2 * rh);
+    card = settings.beginCard(ui, cx, y, col_w, if (hosted) rh else 2 * rh);
     try stepRow(ui, &card, "Frame rate", "Fewer frames: smaller files", std.fmt.bufPrint(&buf, "{d} fps", .{s.gif_fps}) catch "?", .gif_fps_minus, .gif_fps_plus);
+    if (hosted) return settings.endCard(&card) + ui.sc(26);
     try stepRow(ui, &card, "At most this wide", null, if (s.gif_width == 0) "Full size" else std.fmt.bufPrint(&buf, "{d} px", .{s.gif_width}) catch "?", .gif_w_minus, .gif_w_plus);
     y = settings.endCard(&card) + ui.sc(26);
 

@@ -116,22 +116,9 @@ pub fn hasProgram(name: []const u8) bool {
 
 // --- images ---
 
-/// Fill `px` (rows of `w`) like a screenshot: flat areas, gradients and
-/// noise, the same for the same `seed`.
-pub fn screenLike(px: []u32, w: u32, seed: u64) void {
-    var prng = std.Random.DefaultPrng.init(seed);
-    const r = prng.random();
-    for (px, 0..) |*p, i| {
-        const x: u32 = @intCast(i % w);
-        const y: u32 = @intCast(i / w);
-        p.* = if ((x / 7 + y / 5) % 3 == 0)
-            0xFF000000 | ((x * 8 & 0xFF) << 16) | ((y * 13 & 0xFF) << 8) | @as(u32, @intCast(i % 251))
-        else if (r.intRangeAtMost(u8, 0, 9) == 0)
-            0xFF000000 | @as(u32, r.int(u24))
-        else
-            0xFF202428;
-    }
-}
+const testdata = @import("testdata.zig");
+pub const screenLike = testdata.screenLike;
+pub const optionalFile = testdata.optionalFile;
 
 /// Fill `px` with opaque pixels that all differ (up to 2^24 of them), so
 /// a pixel that moved shows.
@@ -188,13 +175,6 @@ pub fn systemFace(path: []const u8, index: u32) !ttf.Font {
 pub fn optionalFont(path: []const u8) !?ttf.Font {
     if (!installed(path)) return null;
     return try ttf.Font.load(testing.allocator, path);
-}
-
-/// A system file's bytes (owned, up to `max`), or null when it is not
-/// there: fuzz seeds and samples the test can do without.
-pub fn optionalFile(path: []const u8, max: usize) !?[]u8 {
-    if (!installed(path)) return null;
-    return try sys.readFileAlloc(testing.allocator, path, max);
 }
 
 fn installed(path: []const u8) bool {

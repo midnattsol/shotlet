@@ -141,7 +141,7 @@ pub fn parse(arena: std.mem.Allocator, args: []const [:0]const u8) !Outcome {
     // the GNOME Shell extension: `shotlet --from-shell ID ...`
     if (eql(first, "--from-shell")) return command(arena, .of(commands.find("shot").?), args, true);
     const cmd = commands.find(first) orelse return .{ .fail = unknownTop(first) };
-    return command(arena, .of(cmd), args[1..], false);
+    return forCommand(arena, cmd, args[1..]);
 }
 
 fn unknownTop(word: []const u8) Failure {
@@ -186,6 +186,11 @@ fn unknownIn(chain: Chain, word: []const u8) Failure {
     const n = @min(names.len, leaf.subs.len);
     for (leaf.subs[0..n], 0..) |s, i| names[i] = s.name;
     return .{ .kind = .unknown_command, .chain = chain, .token = word, .suggestion = suggest.closest(word, names[0..n]) };
+}
+
+/// Parse one command from a platform with a limited command table.
+pub fn forCommand(arena: std.mem.Allocator, cmd: *const Command, args: []const [:0]const u8) !Outcome {
+    return command(arena, .of(cmd), args, false);
 }
 
 fn command(arena: std.mem.Allocator, chain: Chain, args: []const [:0]const u8, shell: bool) !Outcome {

@@ -52,7 +52,7 @@ pub fn run(ed: *Editor) !editor.Result {
 
 /// How long to wait for input: transitions draw a frame per refresh, a
 /// tooltip wakes when due, the tools may ask for sooner.
-fn waitMs(ed: *Editor, now: i64, scripted: bool) i32 {
+pub fn waitMs(ed: *Editor, now: i64, scripted: bool) i32 {
     const anim = ui.animating(ed) or fade.entering(ed);
     if (anim) ed.needs_render = true;
     var wait: i32 = if (scripted) 5 else if (anim) 8 else 100;

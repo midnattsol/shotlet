@@ -91,7 +91,7 @@ pub const App = struct {
         } else log.warn("folder path too long: {s}", .{p});
     }
 
-    fn onEvent(self: *App, ev: window.InputEvent) !Next {
+    pub fn onEvent(self: *App, ev: window.InputEvent) !Next {
         switch (ev) {
             .resize => {
                 // keep the focused control in view at the new size
@@ -120,7 +120,7 @@ pub const App = struct {
     fn onKey(self: *App, k: window.Key) Next {
         const st = &self.st;
         if (!k.pressed or k.code == .none) return .keep;
-        if (!k.repeat and settings_modes.onKey(&st.modes, k, self.alloc, self.env)) {
+        if (!@import("../../platform/api.zig").hosted and !k.repeat and settings_modes.onKey(&st.modes, k, self.alloc, self.env)) {
             st.dirty = true;
             return .keep;
         }
@@ -204,7 +204,7 @@ pub const App = struct {
             self.st.dirty = true;
         } else if (py < model.headerHeight(self.viewport().f)) {
             // drag the window by its header bar
-            try self.win.startMove();
+            if (!@import("../../platform/api.zig").hosted) try self.win.startMove();
         }
         return .keep;
     }
@@ -217,7 +217,7 @@ pub const App = struct {
         return if (actions.activate(self, hit)) .quit else .keep;
     }
 
-    fn redraw(self: *App) !void {
+    pub fn redraw(self: *App) !void {
         const st = &self.st;
         if (!st.dirty or self.win.frame_pending or self.win.width == 0) return;
         st.content_h = try draw_mod.draw(self.win, &self.frame, &self.cfg, &self.regions, self.alloc, st, self.folder_req != null);

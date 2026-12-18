@@ -1,23 +1,15 @@
 #!/bin/sh
-# Fails when a file outside the Linux backend (src/platform/linux) reaches
-# into it: an @import of one of its files, std.os.linux, or the raw
-# backend (api.backend); or speaks its language in code (comments may):
-# Wayland or D-Bus, X keysyms and evdev codes, GTK accelerators. The core goes through src/platform/api.zig, the
-# one file allowed to import the backend; only the e2e drivers' module
-# root (src/e2e_module.zig, Linux tooling) takes api.backend.native
-# (docs/PLATFORM.md). Files still being moved out are listed in
-# tools/layers-allowlist.txt and may only leave it. Run from the
-# repository root (zig build check-layers does).
+# Shared code reaches the desktop through the platform API. Linux e2e
+# drivers alone use the backend directly. Run from the repository root.
 set -eu
 
 backend=src/platform/linux/
 seam=src/platform/api.zig
 tools_root=src/e2e_module.zig
-allowlist=tools/layers-allowlist.txt
 
 # violations: "<file>: <what>" for every file outside the backend
 violations() {
-    find src -name '*.zig' ! -path "$backend*" | sort | xargs awk -v backend="$backend" -v seam="$seam" -v tools_root="$tools_root" '
+    find src -name '*.zig' -print0 | xargs -0 awk -v backend="$backend" -v seam="$seam" -v tools_root="$tools_root" '
         # the directory part of a path and a normalized join
         function dirname(p) { sub(/\/[^\/]*$/, "", p); return p }
         function join(dir, rel,    n, parts, out, i, k, stack) {
@@ -35,38 +27,37 @@ violations() {
         {
             line = $0
             sub(/\/\/.*/, "", line)
-            if (line ~ /std\.os\.linux/) print FILENAME ": std.os.linux"
-            if (FILENAME != tools_root) {
-                low = tolower(line)
-                if (low ~ /wayland|dbus|d-bus/) print FILENAME ": names Wayland or D-Bus (the session is api.desktop.Addresses)"
-                if (low ~ /keysym|evdev/ || line ~ /(^|[^A-Za-z0-9_])(KEY|BTN)_[A-Z0-9]/) print FILENAME ": X keysyms or evdev codes (keys are api/keys.zig)"
-                if (low ~ /<(ctrl|control|shift|alt|super|primary|meta|hyper|mod[0-9])>/) print FILENAME ": a GTK accelerator (shortcuts are app/accel.zig)"
+            linux_file = index(FILENAME, backend) == 1
+            if (!linux_file) {
+                if (line ~ /std\.os\.linux/) print FILENAME ": std.os.linux"
+                if (FILENAME != tools_root) {
+                    low = tolower(line)
+                    if (low ~ /wayland|dbus|d-bus/) print FILENAME ": names Wayland or D-Bus (the session is api.desktop.Addresses)"
+                    if (low ~ /keysym|evdev/ || line ~ /(^|[^A-Za-z0-9_])(KEY|BTN)_[A-Z0-9]/) print FILENAME ": X keysyms or evdev codes (keys are api/keys.zig)"
+                    if (low ~ /<(ctrl|control|shift|alt|super|primary|meta|hyper|mod[0-9])>/) print FILENAME ": a GTK accelerator (shortcuts are app/accel.zig)"
+                }
+                if (line ~ /(api\.zig"\)|api)\.backend([^A-Za-z_]|$)/ && FILENAME != tools_root && FILENAME != seam)
+                    print FILENAME ": uses api.backend (the core goes through the seam)"
             }
-            if (line ~ /(api\.zig"\)|api)\.backend([^A-Za-z_]|$)/ && FILENAME != tools_root && FILENAME != seam)
-                print FILENAME ": uses api.backend (the core goes through the seam)"
             while (match(line, /@import\("[^"]+\.zig"\)/)) {
                 rel = substr(line, RSTART + 9, RLENGTH - 11)
                 line = substr(line, RSTART + RLENGTH)
                 path = join(dirname(FILENAME), rel)
-                if (index(path, backend) == 1 && !(FILENAME == seam && path == backend "backend.zig"))
+                if (path ~ /^src\/platform\/(windows|macos)\//) {
+                    split(path, parts, "/")
+                    local_dir = "src/platform/" parts[3] "/"
+                    if (index(FILENAME, local_dir) != 1 && !(FILENAME == "src/platform/api/capture.zig" && path == local_dir "capture.zig"))
+                        print FILENAME ": imports " path
+                }
+                if (!linux_file && index(path, backend) == 1 && !(FILENAME == seam && path == backend "backend.zig"))
                     print FILENAME ": imports " path
             }
         }'
 }
 
-listed() { awk '$1 !~ /^#/ && NF { print $1 }' "$allowlist" 2>/dev/null; }
-
-fail=0
-found=$(violations | sort -u)
-bad=$(echo "$found" | awk -F': ' 'NF { print $1 }' | sort -u)
-for f in $bad; do
-    if ! listed | grep -qx "$f"; then
-        echo "$found" | grep "^$f: " >&2
-        fail=1
-    fi
-done
-for f in $(listed); do
-    echo "$bad" | grep -qx "$f" || echo "$allowlist: $f no longer reaches into $backend: remove it" >&2
-done
-[ $fail = 0 ] || echo "check-layers: go through $seam (docs/PLATFORM.md)" >&2
-exit $fail
+found=$(violations)
+if [ -n "$found" ]; then
+    printf '%s\n' "$found" | sort -u >&2
+    echo "check-layers: use the platform API (docs/PLATFORM.md)" >&2
+    exit 1
+fi

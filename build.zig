@@ -5,16 +5,29 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const version_mod = versionModule(b);
-    const platform = platformOptions(b, false);
+    const host_check = b.step("check-host", "Replay native editor and recording input without display access");
+    const replay = hostExe(b, b.graph.host, .Debug, version_mod, "src/host_check.zig", "shotlet-replay");
+    const run_check = b.addSystemCommand(&.{ "python3", "-I", "tools/check-host.py" });
+    run_check.addArtifactArg(replay);
+    run_check.has_side_effects = true;
+    host_check.dependOn(&run_check.step);
+    switch (target.result.os.tag) {
+        .windows, .macos => {
+            const exe = captureExe(b, target, optimize, version_mod);
+            if (target.result.os.tag == .windows and (b.option(bool, "desktop", "Build the Windows GUI subsystem executable") orelse false)) exe.subsystem = .windows;
+            b.installArtifact(exe);
+            addRun(b, exe);
+            return;
+        },
+        else => {},
+    }
+    const platform = platformOptions(b, .desktop);
 
     const exe = b.addExecutable(.{ .name = "shotlet", .root_module = appModule(b, target, optimize, platform, version_mod) });
     b.installArtifact(exe);
     addManPage(b, exe);
 
-    const run_cmd = b.addRunArtifact(exe);
-    run_cmd.step.dependOn(b.getInstallStep());
-    run_cmd.addPassthruArgs();
-    b.step("run", "Run shotlet").dependOn(&run_cmd.step);
+    addRun(b, exe);
 
     const test_step = b.step("test", "Run tests");
     const tests = b.addTest(.{ .root_module = appModule(b, target, optimize, platform, version_mod) });
@@ -25,8 +38,39 @@ pub fn build(b: *std.Build) void {
     }) });
     test_step.dependOn(&b.addRunArtifact(version_tests).step);
     addGuards(b, test_step);
-    addPortableCheck(b, version_mod, test_step);
+    addPortableCheck(b, version_mod, test_step, host_check);
     addE2e(b, target, optimize, platform, exe, test_step);
+}
+
+fn addRun(b: *std.Build, exe: *std.Build.Step.Compile) void {
+    const run_cmd = b.addRunArtifact(exe);
+    run_cmd.step.dependOn(b.getInstallStep());
+    run_cmd.addPassthruArgs();
+    b.step("run", "Run shotlet").dependOn(&run_cmd.step);
+}
+
+/// Native capture ports use the same command parser, geometry and PNG codec.
+/// Keep the Linux desktop and the compile-only contract out of these binaries.
+fn captureExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, version_mod: *std.Build.Module) *std.Build.Step.Compile {
+    return hostExe(b, target, optimize, version_mod, "src/capture_main.zig", "shotlet");
+}
+fn hostExe(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, version_mod: *std.Build.Module, source: []const u8, name: []const u8) *std.Build.Step.Compile {
+    const m = b.createModule(.{
+        .root_source_file = b.path(source),
+        .target = target,
+        .optimize = optimize,
+    });
+    m.addImport("version", version_mod);
+    m.addImport("platform_options", platformOptions(b, .hosted));
+    if (target.result.os.tag == .macos) m.link_libc = true;
+    if (target.result.os.tag == .windows) {
+        m.addWin32ResourceFile(.{ .file = b.path("assets/shotlet.rc"), .include_paths = &.{b.path("assets")} });
+        m.linkSystemLibrary("user32", .{});
+        m.linkSystemLibrary("shell32", .{});
+        m.linkSystemLibrary("comdlg32", .{});
+        m.linkSystemLibrary("gdi32", .{});
+    }
+    return b.addExecutable(.{ .name = name, .root_module = m });
 }
 
 /// The program's root module (src/main.zig) for `target`, with what it
@@ -127,7 +171,9 @@ fn versionModule(b: *std.Build) *std.Build.Module {
     options.addOption([]const u8, "zon", zon);
     options.addOption([]const u8, "release", releaseVersion(b, zon));
     // at make time, every build: the configure phase is cached across commits
-    const git = b.addSystemCommand(&.{
+    const git = b.addSystemCommand(if (b.graph.host.result.os.tag == .windows) &.{
+        "cmd.exe", "/d", "/c", "git describe --tags --long --dirty --match v[0-9]* 2>nul || exit /b 0",
+    } else &.{
         "sh", "-c", "git describe --tags --long --dirty --match 'v[0-9]*' 2>/dev/null || true",
     });
     git.setName("git describe");
@@ -150,9 +196,10 @@ fn releaseVersion(b: *std.Build, zon: []const u8) []const u8 {
 
 /// The platform layer's build option: `stub` selects the compile-only
 /// backend (src/platform/stub) instead of the target OS's.
-fn platformOptions(b: *std.Build, stub: bool) *std.Build.Module {
+fn platformOptions(b: *std.Build, backend: enum { desktop, hosted, stub }) *std.Build.Module {
     const o = b.addOptions();
-    o.addOption(bool, "stub", stub);
+    o.addOption(bool, "stub", backend == .stub);
+    o.addOption(bool, "hosted", backend == .hosted);
     return o.createModule();
 }
 
@@ -168,20 +215,24 @@ fn e2eModule(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.buil
     return m;
 }
 
-/// `zig build check-portable`: the whole program and its tests, built
-/// against the stub backend for Windows and macOS (semantic analysis
-/// only, nothing is emitted), proving everything outside
-/// src/platform/linux is free of Linux.
-fn addPortableCheck(b: *std.Build, version_mod: *std.Build.Module, test_step: *std.Build.Step) void {
-    const step = b.step("check-portable", "Compile the portable core for Windows and macOS against the stub backend");
+/// Run the capture command on synthetic data and analyze both the native
+/// capture ports and the full desktop program against its stub contract.
+fn addPortableCheck(b: *std.Build, version_mod: *std.Build.Module, test_step: *std.Build.Step, host_check: *std.Build.Step) void {
+    const step = b.step("check-portable", "Check native capture ports and the portable desktop core");
+    step.dependOn(host_check);
+    const smoke = b.addSystemCommand(&.{ "python3", "-I", "tools/check-capture.py" });
+    smoke.addArtifactArg(captureExe(b, b.graph.host, .Debug, version_mod));
+    smoke.has_side_effects = true;
+    step.dependOn(&smoke.step);
     const targets = [_]std.Target.Query{
         .{ .cpu_arch = .x86_64, .os_tag = .windows },
         .{ .cpu_arch = .aarch64, .os_tag = .macos },
     };
     for (targets) |q| {
         const target = b.resolveTargetQuery(q);
+        step.dependOn(&captureExe(b, target, .Debug, version_mod).step);
         inline for (.{ "exe", "test" }) |kind| {
-            const m = appModule(b, target, .Debug, platformOptions(b, true), version_mod);
+            const m = appModule(b, target, .Debug, platformOptions(b, .stub), version_mod);
             const c = if (comptime std.mem.eql(u8, kind, "exe"))
                 b.addExecutable(.{ .name = "shotlet-portable", .root_module = m })
             else
@@ -222,8 +273,7 @@ fn addGnomeExtension(b: *std.Build, m: *std.Build.Module) void {
 }
 
 /// The source guards, all run by `test` but `long-fns`: `check-size`
-/// fails when a source file outgrows the line limit (files still over it
-/// are allowlisted in tools/size-allowlist.txt and may only shrink);
+/// fails when a source file outgrows the line limit;
 /// `check-layers` when a file outside the backend reaches into it;
 /// `check-tests` when a file's tests are not reached from the test root
 /// (src/main.zig's `test {}`, through the folders' roots);
@@ -235,7 +285,7 @@ fn addGuards(b: *std.Build, test_step: *std.Build.Step) void {
     test_step.dependOn(&size.step);
 
     const layers = addScript(b, "tools/check-layers.sh");
-    b.step("check-layers", "Fail when a file outside src/platform/linux imports it or names Wayland, D-Bus, keysyms, evdev or GTK accelerators").dependOn(&layers.step);
+    b.step("check-layers", "Check platform imports and Linux-specific identifiers in shared code").dependOn(&layers.step);
     test_step.dependOn(&layers.step);
 
     const tests = addScript(b, "tools/check-tests.sh");

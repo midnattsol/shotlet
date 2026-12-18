@@ -12,7 +12,7 @@ const Rect = shapes.Rect;
 pub const panel_w = 300;
 /// shadow room around the panel (theme card_shadow: its blur, and its
 /// fall below)
-pub const pad = theme.card_room;
+pub const pad = if (@import("../../platform/api.zig").hosted) 0 else theme.card_room;
 pub const inset = 14;
 pub const header_h = 20;
 pub const field_h = 32;
@@ -51,6 +51,7 @@ pub fn contentH(self: *const Panel) i32 {
 }
 
 pub fn panelH(self: *const Panel) i32 {
+    if (@import("../../platform/api.zig").hosted) return @intFromFloat(@as(f64, @floatFromInt(self.win.height)) / self.k());
     const h = self.gridTop() + self.contentH() + inset + actions_h;
     return @min(h, max_panel_h);
 }
@@ -114,6 +115,7 @@ pub fn closeRect(self: *const Panel) Rect {
 pub fn resize(self: *Panel) !void {
     const w: u32 = panel_w + 2 * pad;
     const h: u32 = @intCast(self.panelH() + 2 * pad);
+    if (@import("../../platform/api.zig").hosted) return;
     try self.win.resizeTo(0, w, h);
     try self.win.setWindowGeometry(0, .{ .x = pad, .y = pad, .w = panel_w, .h = @intCast(h - 2 * pad) });
     try self.win.setInputRegion(0, &.{.{ .x = pad, .y = pad, .w = panel_w, .h = @intCast(h - 2 * pad) }});

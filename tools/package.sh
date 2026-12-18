@@ -14,4 +14,6 @@ bin=${2:-zig-out/bin/shotlet}
 
 mkdir -p "$dir"
 cp "$bin" "$dir/shotlet"
-cp -r io.github.midnattsol.Shotlet.desktop assets install.sh uninstall.sh README.md docs LICENSE "$dir/"
+mkdir -p "$dir/assets"
+cp assets/icon*.svg assets/icon.png "$dir/assets/"
+cp -r io.github.midnattsol.Shotlet.desktop install.sh uninstall.sh README.md docs LICENSE "$dir/"
