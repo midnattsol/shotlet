@@ -15,12 +15,12 @@ pub const Range = struct { start_ms: i64, end_ms: i64 };
 
 /// `<dir>/<base>-trim<ext>` (or -trim-2 ...), reserved; owned.
 pub fn outputPath(gpa: std.mem.Allocator, src: []const u8) ![:0]u8 {
-    const slash = std.mem.lastIndexOfScalar(u8, src, '/') orelse return error.BadPath;
-    const dot = std.mem.lastIndexOfScalar(u8, src, '.') orelse src.len;
-    if (dot < slash) return error.BadPath;
+    const dir = std.fs.path.dirname(src) orelse return error.BadPath;
+    const name = std.fs.path.basename(src);
+    const ext = filename.extension(name);
     var base_buf: [256]u8 = undefined;
-    const base = try std.fmt.bufPrint(&base_buf, "{s}-trim", .{src[slash + 1 .. dot]});
-    return filename.reserveUnique(gpa, src[0..slash], base, src[dot..]);
+    const base = try std.fmt.bufPrint(&base_buf, "{s}-trim", .{name[0 .. name.len - ext.len]});
+    return filename.reserveUnique(gpa, dir, base, ext);
 }
 
 /// Write the part `r` of `src` to `dst` (already reserved).

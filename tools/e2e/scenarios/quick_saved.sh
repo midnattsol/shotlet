@@ -57,7 +57,7 @@ showitems_watch() {
     return 0
 }
 asked_to_show() { wait_log "$1" "string \"file://$2\"" "$OUT/showitems.txt"; } # asked_to_show SECS PATH
-card_shows() { find_on 0 "$PEN_RED" 40 4 0 700 300 900; }
+card_shows() { find_on 0 "$PEN_RED" 40 4 $(card_box); }
 
 scenario_quick_saved() {
     quick_cfg
@@ -71,12 +71,14 @@ scenario_quick_saved() {
     drv move 0 800 450
     saved_card_goes
     saved_alt_keeps
+    saved_again_writes_nothing
     saved_menu_shows
     unsaved_menu_dim
     copy_keeps
     menu_show_fails
     video_menu_shows
     video_save_goes
+    corner_left
 }
 
 saves() { cat "$OUT"/*.log 2>/dev/null | grep -o "quick access: saved to .*"; }
@@ -116,7 +118,15 @@ menu_show() {
     drv click right
     sleep 0.4
     shot 0 "menu-$1"
-    drv click
+    if [ "$1" = refused ] || [ "$1" = video ]; then
+        # Start one row above Show in Files and activate it by keyboard.
+        point 120 95
+        drv move 0 "$PX" "$PY"
+        drv sleep 150
+        keys down enter
+    else
+        drv click
+    fi
 }
 
 saved_card_goes() {
@@ -136,6 +146,22 @@ saved_alt_keeps() {
     sleep 1.5
     shot 0 alt-kept
     check "  ... and keeps the card" card_shows
+}
+
+# the card Alt kept is saved: no Save button any more, Copy alone across
+# both (where Save was, it copies); Ctrl+S writes no second file
+saved_again_writes_nothing() {
+    local n
+    n=$(saves | wc -l)
+    hover
+    shot 0 saved-hover
+    point 60 23 # where Save was
+    click 0 "$PX" "$PY"
+    check "a saved card's first button copies (Copy alone: Save is done)" any_log 3 "quick access: copied"
+    # (Alt held keeps the card for the menu after)
+    drv key alt down && drv sleep 150 && drv key ctrl+s && drv sleep 150 && drv key alt up
+    check "  ... and its Ctrl+S writes no second file" any_log 3 "quick access: already saved as $SAVED"
+    check "  ... none at all" eq "$(saves | wc -l)" "$n"
 }
 
 # the card Alt kept: its menu's Show in Files shows the saved file
@@ -219,4 +245,18 @@ video_save_goes() {
     keys ctrl+a v i d enter
     check "a recording's Save as... saves" wait_log 10 "quick video: saved to $HOME/Videos/vid.mp4" "$OUT/video2.log"
     check "  ... and its thumbnail goes" wait_until 5 video_gone
+}
+
+# quick_access_corner=left: the next thumbnails sit bottom-left
+corner_left() {
+    stop_kept quick
+    cfg_set quick_access_corner=left
+    QUICK_CORNER=left
+    new_capture fourth
+    shot 0 corner-left
+    check "quick_access_corner=left puts the thumbnail bottom-left" card_shows
+    check "  ... not bottom-right" no_find_on 0 "$PEN_RED" 40 4 $(QUICK_CORNER=right card_box)
+    QUICK_CORNER=right
+    cfg_set quick_access_corner=right
+    stop_kept quick
 }

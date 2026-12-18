@@ -1,18 +1,19 @@
 //! Quick access: the floating thumbnails shown after Copy or Save
 //! (`shotlet quick ROOT ID`). One process shows every thumbnail: a later
 //! capture hands its entry to the running one over a unix socket in the
-//! runtime directory, and the thumbnails stack in the bottom-left corner,
-//! newest nearest the corner.
+//! runtime directory, and the thumbnails stack in a bottom corner (the
+//! right one unless quick_access_corner says left), newest nearest the
+//! corner.
 //!
 //! Placement:
 //! - with zwlr_layer_shell_v1 (KDE, wlroots): an overlay layer surface
-//!   anchored bottom-left, exclusive zone 0, keyboard focus on demand
+//!   anchored to that corner, exclusive zone 0, keyboard focus on demand
 //!   only while the pointer is over it (some compositors focus on-demand
 //!   surfaces as they map);
 //! - on GNOME (no layer shell in mutter): a small transparent toplevel
-//!   titled "shotlet:quick". The Shotlet GNOME Shell extension
-//!   (gnome-extension/, `shotlet gnome-integration install`) places it
-//!   bottom-left, keeps it above other windows on every workspace and
+//!   titled "shotlet:quick:right" (or ":left"). The Shotlet GNOME Shell
+//!   extension (gnome-extension/, `shotlet gnome-integration install`)
+//!   places it in that corner, keeps it above other windows on every workspace and
 //!   gives keyboard focus back to the app the person was in. Without the
 //!   extension it is an ordinary window wherever mutter puts it, with a
 //!   one-line hint to enable the integration.

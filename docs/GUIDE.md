@@ -42,8 +42,11 @@ have to scroll yourself.
 ## After a capture
 
 A thumbnail stays in the corner for a few seconds after saving. Drag it into
-any app, or use its buttons: copy, save, annotate, pin. Right-click for the
-rest. `shotlet thumbnail` brings the last one back.
+any app, or use its buttons: copy, save (until it is saved), annotate, pin.
+Right-click for more actions, including **Save as…**. Use the arrow keys
+to move through the menu, `Enter` to choose and `Esc` to close it. Hold
+`Alt` while saving to keep the thumbnail open. `shotlet thumbnail` brings
+the last one back.
 
 **Pins** keep a capture on screen, above other windows: scroll to zoom, drag to
 move, right-click for opacity, lock and annotate, `Esc` to close.
@@ -124,6 +127,7 @@ edit while Shotlet runs).
 | `save_dir`, `record_dir` | where files go (default: Pictures, Videos) |
 | `copy_on_save` | saving also copies |
 | `thumbnail` | after which actions: save, copy and save, never |
+| `quick_access_seconds`, `quick_access_corner` | how long the thumbnail stays (5), and its corner: `right`, `left` |
 | `after_fullscreen` | screens and windows: `thumbnail`, `copy`, `save`, `editor` |
 | `history`, `history_max`, `history_max_mb` | recent captures |
 | `loupe` | magnifier: `hold`, `always`, `never` |

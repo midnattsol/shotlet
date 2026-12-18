@@ -49,7 +49,7 @@ fn onMotion(self: *Quick, x: f64, y: f64) void {
     const h = self.hitAt(x, y);
     if (!std.meta.eql(h, self.hover)) self.dirty = true;
     self.hover = h;
-    if (self.press.held()) |p| if (p.control == .body and self.dragging == null and self.press.dragged(x, y, self.factor())) {
+    if (self.press.held()) |p| if (p.control == .body and !self.cards.items[p.card].menu and !self.drag.active and self.press.dragged(x, y, self.factor())) {
         self.press.cancel();
         self.startDrag(p.card) catch |err| log.warn("drag failed: {t}", .{err});
     };
@@ -59,7 +59,7 @@ fn onMotion(self: *Quick, x: f64, y: f64) void {
 /// while pressed); the arrow over its buttons and menu.
 fn cursorOf(self: *const Quick) window.Cursor {
     const h = self.hover orelse return .arrow;
-    if (h.control != .body) return .arrow;
+    if (h.control != .body or self.cards.items[h.card].menu) return .arrow;
     const held = if (self.press.held()) |p| p.control == .body else false;
     return window.Cursor.hand(held);
 }
@@ -73,7 +73,12 @@ fn onButton(self: *Quick, button: window.Button, pressed: bool, x: f64, y: f64) 
     if (button == .right and pressed) {
         if (h) |hh| if (hh.control != .hint) {
             const c = &self.cards.items[hh.card];
-            c.menu = !c.menu;
+            self.press.cancel();
+            self.focus = null;
+            const open = !c.menu;
+            for (self.cards.items) |*other| other.menu = false;
+            c.menu = open;
+            self.hover = self.hitAt(x, y);
         };
     } else if (button == .left) {
         if (pressed) {
@@ -89,19 +94,33 @@ fn onKey(self: *Quick, k: window.Key) void {
     self.dirty = true;
     const cur = self.current() orelse return;
     const card = &self.cards.items[cur];
+    if (card.menu) {
+        if (focus.action(k, .all)) |a| {
+            const row: ?u8 = if (self.hover) |h| (if (h.card == cur and h.control == .menu) h.item else null) else null;
+            switch (a) {
+                .next, .prev => self.hover = .{
+                    .card = cur,
+                    .control = .menu,
+                    .item = layout.nextRow(row, a == .prev, card.editable, card.saved()),
+                },
+                .activate => if (row != null) self.activate(self.hover.?),
+                .close => card.menu = false,
+            }
+            return;
+        }
+    }
     // Tab and the left/right arrows move focus along a card's controls
     if (focus.action(k, .horizontal)) |a| return switch (a) {
         .next, .prev => cycleFocus(self, if (a == .next) .next else .prev),
         .activate => if (self.focus) |fo| self.activate(fo) else self.act(cur, .copy),
-        .close => if (card.menu) {
-            card.menu = false;
-        } else self.act(cur, .close),
+        .close => self.act(cur, .close),
     };
     switch (k.code) {
         .up, .down => {
             const n = self.cards.items.len;
             const c: usize = if (k.code == .up) (cur + 1) % n else (cur + n - 1) % n;
-            self.focus = .{ .card = c, .control = if (self.focus) |fo| fo.control else .primary };
+            const ctl = if (self.focus) |fo| fo.control else .primary;
+            self.focus = .{ .card = c, .control = if (onCard(self, c, ctl)) ctl else .primary };
         },
         .delete => self.act(cur, .close),
         .c => if (k.ctrl) self.act(cur, .copy),
@@ -121,8 +140,18 @@ fn cycleFocus(self: *Quick, dir: focus.Dir) void {
         null;
     // with nothing focused, Tab and Shift+Tab both start at the newest
     // card's first control
-    const idx = (if (cur == null) 0 else focus.cycle(n, cur, dir)) orelse return;
+    var idx = (if (cur == null) 0 else focus.cycle(n, cur, dir)) orelse return;
+    // past the second button of a saved card (it has Copy alone)
+    while (!onCard(self, idx / focus_order.len, focus_order[idx % focus_order.len]))
+        idx = focus.cycle(n, idx, dir) orelse return;
     self.focus = .{ .card = idx / focus_order.len, .control = focus_order[idx % focus_order.len] };
+}
+
+/// Whether card i has control `c` (a saved one has no second button).
+fn onCard(self: *const Quick, i: usize, c: Control) bool {
+    const card = &self.cards.items[i];
+    if (c == .annotate and !card.editable) return false;
+    return layout.placedRect(c, card.saved()) != null;
 }
 
 // --- time ---
@@ -131,7 +160,7 @@ fn cycleFocus(self: *Quick, dir: focus.Dir) void {
 /// is up, drop the faded ones.
 pub fn tick(self: *Quick) void {
     const now = sys.monoMs();
-    const keep_alive = self.win.pointer_in or self.dragging != null;
+    const keep_alive = self.win.pointer_in or self.drag.active;
     var i: usize = 0;
     while (i < self.cards.items.len) {
         const c = &self.cards.items[i];

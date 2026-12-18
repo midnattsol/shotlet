@@ -197,7 +197,7 @@ keys_cli() {
 
 # Settings: the after-capture choice, and recording a mode's key
 keys_settings() {
-    SHOTLET_SETTINGS_FOCUS=15 run_shotlet settings settings
+    SHOTLET_SETTINGS_FOCUS=16 run_shotlet settings settings
     wait_log 10 "keyboard focus"
     sleep 1.2 # the window fades in and is raised by the extension
     keys space

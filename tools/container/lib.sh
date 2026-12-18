@@ -26,7 +26,7 @@ red_capture() { # red_capture NAME
     wait_until 3 clip_png "$OUT/$1.png" && CAP_SIZE=$(png_size "$OUT/$1.png")
 }
 # the newest thumbnail card (card_point) shows the red capture
-card_red() { find_on 0 "$RED" 40 20 0 $((MH - 220)) 320 "$MH"; }
+card_red() { find_on 0 "$RED" 40 20 $(card_box 320 220); }
 
 # xdg-desktop-portal-kde's screen chooser: tick the first screen, Share.
 # Found by its ticked "Allow restoring on future sessions" box (Breeze's

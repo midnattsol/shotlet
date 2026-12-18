@@ -77,6 +77,7 @@ fn applyConfig(app: *App, hit: Hit) void {
         .cycle_thumbnail => cfg.thumbnail = @fromBackingInt(@intCast((@backingInt(cfg.thumbnail) + 1) % 3)),
         .cycle_loupe => cfg.loupe = @fromBackingInt(@intCast((@backingInt(cfg.loupe) + 1) % 3)),
         .quick_minus, .quick_plus => cfg.quick_access_seconds = steps.stepSeconds(cfg.quick_access_seconds, hit == .quick_plus),
+        .cycle_quick_corner => cfg.quick_access_corner = if (cfg.quick_access_corner == .right) .left else .right,
         .toggle_history => cfg.history = !cfg.history,
         .hist_minus, .hist_plus => cfg.history_max = steps.stepCount(cfg.history_max, hit == .hist_plus),
         .hist_mb_minus, .hist_mb_plus => cfg.history_max_mb = steps.stepMb(cfg.history_max_mb, hit == .hist_mb_plus),

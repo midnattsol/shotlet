@@ -43,6 +43,14 @@ fn saved(self: *Quick, i: usize) void {
     const c = &self.cards.items[i];
     const now = sys.monoMs();
     self.dirty = true;
+    // The two pills have become a single Copy button.
+    self.press.cancel();
+    if (self.focus) |*fo| {
+        if (fo.card == i and fo.control == .secondary) fo.control = .primary;
+    }
+    if (self.hover) |*h| {
+        if (h.card == i and h.control == .secondary) h.control = .primary;
+    }
     if (self.win.alt) {
         log.info("saved, kept open (Alt)", .{});
         c.notice.showSaved(now, notice_mod.word_ms);
@@ -89,7 +97,7 @@ fn actInner(self: *Quick, i: usize, a: Action) !void {
         // (it stays, and a problem card says why, when none answered)
         // (dimmed, and nothing, until saved: layout.menuDim)
         .show_in_files => {
-            if (layout.menuDim(a, c.editable, c.meta.saved.len > 0)) return;
+            if (layout.menuDim(a, c.editable, c.saved())) return;
             if (deliver.showInFiles(self.gpa, self.env, self.bus_(), c.meta.saved, "quick access")) c.life.leave(sys.monoMs());
         },
         .close => {
@@ -99,25 +107,39 @@ fn actInner(self: *Quick, i: usize, a: Action) !void {
     }
 }
 
-/// What control `c` of a card does.
-fn controlAction(c: Control) ?Action {
-    const pills = layout.pill_actions;
+/// What control `c` of a card whose capture is `saved` or not does.
+fn controlAction(c: Control, saved_: bool) ?Action {
+    const pills = layout.pillActions(saved_);
     return switch (c) {
         .close => .close,
         .annotate => .annotate,
         .pin => .pin,
         .primary => pills[0],
-        .secondary => pills[1],
+        .secondary => if (pills.len > 1) pills[1] else null,
         else => null,
     };
 }
 
 pub fn activate(self: *Quick, h: Hit) void {
-    switch (h.control) {
-        .menu => act(self, h.card, layout.menu_items[h.item].action),
-        .hint => enableGnome(self),
-        else => if (h.card < self.cards.items.len) if (controlAction(h.control)) |a| act(self, h.card, a),
+    if (h.control == .hint) return enableGnome(self);
+    if (h.card >= self.cards.items.len) return;
+    const c = &self.cards.items[h.card];
+    if (c.menu and h.control == .body) {
+        c.menu = false;
+        self.dirty = true;
+        return;
     }
+    if (h.control == .menu) {
+        // a dimmed row only closes the menu
+        const a = layout.menu_items[h.item].action;
+        if (layout.menuDim(a, c.editable, c.saved())) {
+            c.menu = false;
+            self.dirty = true;
+            return;
+        }
+        return act(self, h.card, a);
+    }
+    if (controlAction(h.control, c.saved())) |a| act(self, h.card, a);
 }
 
 /// The hint's link: install the GNOME integration and say how it went.
@@ -153,7 +175,8 @@ pub fn startDrag(self: *Quick, i: usize) !void {
     const icon_px = try fui.dragIcon(self.gpa, .{ .px = c.thumb.pixels, .w = c.thumb.width, .h = c.thumb.height }, iw, ih, k);
     defer self.gpa.free(icon_px);
     try self.drag.start(&self.win, data, uri, .{ .pixels = icon_px, .width = iw, .height = ih, .scale = k });
-    self.dragging = i;
+    c.dragged = true;
+    self.dirty = true;
     log.info("dragging {s} (file {s})", .{ c.kept.id.slice(), file });
 }
 
@@ -178,15 +201,17 @@ fn dragFile(self: *Quick, c: *const stack.Card, data: []const u8, file_buf: []u8
 
 /// A finished drag removes the card; a cancelled one keeps it.
 pub fn checkDrag(self: *Quick) void {
-    const i = self.dragging orelse return;
     const out = self.drag.poll(&self.win) orelse return;
-    self.dragging = null;
+    // Cards can move or disappear while another application holds the drag.
+    for (self.cards.items, 0..) |*c, i| {
+        if (!c.dragged) continue;
+        c.dragged = false;
+        if (out == .finished) self.remove(i);
+        break;
+    }
     self.dirty = true;
     switch (out) {
-        .finished => {
-            log.info("dropped", .{});
-            if (i < self.cards.items.len) self.remove(i);
-        },
+        .finished => log.info("dropped", .{}),
         .cancelled => log.info("drag cancelled", .{}),
     }
 }

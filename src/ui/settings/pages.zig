@@ -110,11 +110,16 @@ fn quickAccess(p: Page, y0: i32) !i32 {
     const ui = p.ui;
     const cfg = p.cfg;
     const y = try p.title(y0, "Quick access", null);
-    var card = p.card(y, 2 * p.rowH());
+    var card = p.card(y, 3 * p.rowH());
     {
         const r = w.rowBegin(ui, &card, p.rowH());
         w.rowTitle(ui, r, "Show the thumbnail", "Copy again, save, drag into apps, annotate or pin it");
         try w.chipButton(ui, r, .cycle_thumbnail, null, cfg.thumbnail.label(), false);
+    }
+    {
+        const r = w.rowBegin(ui, &card, p.rowH());
+        w.rowTitle(ui, r, "Corner", null);
+        try w.chipButton(ui, r, .cycle_quick_corner, null, cfg.quick_access_corner.label(), false);
     }
     const r = w.rowBegin(ui, &card, p.rowH());
     w.rowTitle(ui, r, "Stays for", "Longer while the pointer is on it");

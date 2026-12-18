@@ -53,13 +53,37 @@ pub fn writeFileExclusive(path: []const u8, data: []const u8, mode: u32) !void {
 /// fsynced, then renamed over `path`. A symlink at `path` is replaced,
 /// not followed. On error the temp file is gone and `path` is untouched.
 pub fn writeAtomic(path: []const u8, data: []const u8, mode: u32) !void {
+    try replaceAtomic(path, .{ .bytes = data }, mode);
+}
+
+/// Stream a recording beside its destination so a failed copy leaves
+/// the previous file intact, even when both paths name the same file.
+pub fn copyAtomic(src: []const u8, dst: []const u8, mode: u32) !void {
+    const fd = try openRead(src);
+    defer io.close(fd);
+    try replaceAtomic(dst, .{ .file = fd }, mode);
+}
+
+const Source = union(enum) { bytes: []const u8, file: fd_t };
+
+fn replaceAtomic(path: []const u8, source: Source, mode: u32) !void {
     var tmp_buf: [common.path_max]u8 = undefined;
     const tmp, const fd = try createTempBeside(path, &tmp_buf, mode);
     {
         errdefer unlink(tmp) catch {};
         defer io.close(fd);
-        try io.writeAll(fd, data);
-        io.fsync(fd);
+        switch (source) {
+            .bytes => |data| try io.writeAll(fd, data),
+            .file => |in| {
+                var buf: [64 * 1024]u8 = undefined;
+                while (true) {
+                    const n = try io.read(in, &buf);
+                    if (n == 0) break;
+                    try io.writeAllBlocking(fd, buf[0..n]);
+                }
+            },
+        }
+        _ = try common.retryIntr(linux.fsync, .{fd});
     }
     rename(tmp, path) catch |err| {
         unlink(tmp) catch {};
@@ -67,16 +91,16 @@ pub fn writeAtomic(path: []const u8, data: []const u8, mode: u32) !void {
     };
 }
 
-/// A unique `.<name>.<pid>.<random>.tmp` beside `path`, created O_EXCL.
+/// A unique `.shotlet.<pid>.<random>.tmp` beside `path`, created O_EXCL.
 fn createTempBeside(path: []const u8, buf: []u8, mode: u32) !struct { []u8, fd_t } {
     const slash = std.mem.lastIndexOfScalar(u8, path, '/');
     const dir = if (slash) |i| path[0 .. i + 1] else "";
-    const base = if (slash) |i| path[i + 1 ..] else path;
+
     var attempt: usize = 0;
     while (true) : (attempt += 1) {
         var rnd: [6]u8 = undefined;
         time.getRandom(&rnd);
-        const tmp = try std.fmt.bufPrint(buf, "{s}.{s}.{d}.{x}.tmp", .{ dir, base, linux.getpid(), std.mem.readInt(u48, &rnd, .little) });
+        const tmp = try std.fmt.bufPrint(buf, "{s}.shotlet.{d}.{x}.tmp", .{ dir, linux.getpid(), std.mem.readInt(u48, &rnd, .little) });
         const fd = createExclusive(tmp, mode) catch |err| switch (err) {
             error.PathAlreadyExists => if (attempt < 8) continue else return err,
             else => return err,

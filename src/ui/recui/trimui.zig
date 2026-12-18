@@ -59,11 +59,13 @@ const Trim = struct {
         for (self.marks[0..self.n_marks], 0..) |m, i| if (m <= frame) {
             best = i;
         };
-        const pw = s.width / @as(u32, @intCast(self.n_marks));
-        if (self.pic_buf.len != @as(usize, pw) * s.height) {
-            self.gpa.free(self.pic_buf);
+        // The filmstrip is immutable. Most ticks stay on the same frame.
+        if (self.pic_buf.len != 0 and self.st.pic_index == best) return;
+        const count: u32 = @intCast(self.n_marks);
+        if (s.width % count != 0) return;
+        const pw = s.width / count;
+        if (self.pic_buf.len == 0)
             self.pic_buf = self.gpa.alloc(u32, @as(usize, pw) * s.height) catch return;
-        }
         for (0..s.height) |y| @memcpy(self.pic_buf[y * pw ..][0..pw], s.pixels[y * s.width + best * pw ..][0..pw]);
         self.st.pic = self.pic_buf;
         self.st.pic_index = best;

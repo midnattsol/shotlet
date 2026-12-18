@@ -20,6 +20,7 @@ const Error = error{
     NameTooLong,
     NoSpaceLeft,
     NotDir,
+    IsDir,
     NotFound,
     OutOfMemory,
     PathAlreadyExists,
@@ -153,6 +154,11 @@ pub fn writeFile(path: []const u8, data: []const u8) Error!void {
 /// symlink at `path` is replaced, never followed.
 pub fn writeAtomic(path: []const u8, data: []const u8, mode: u32) Error!void {
     _ = .{ path, data, mode };
+    return error.AccessDenied;
+}
+/// Stream src to a temporary sibling of dst and atomically replace dst.
+pub fn copyAtomic(src: []const u8, dst: []const u8, mode: u32) Error!void {
+    _ = .{ src, dst, mode };
     return error.AccessDenied;
 }
 pub fn readFileAlloc(gpa: std.mem.Allocator, path: []const u8, max: usize) Error![]u8 {

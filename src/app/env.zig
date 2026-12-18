@@ -63,7 +63,7 @@ pub var xdg: Xdg = .{};
 /// Keep a value only when it is a non-empty absolute path.
 pub fn absolute(v: ?[]const u8) ?[]const u8 {
     const s = v orelse return null;
-    if (s.len == 0 or s[0] != '/') return null;
+    if (!std.fs.path.isAbsolute(s)) return null;
     return s;
 }
 
@@ -142,7 +142,7 @@ pub fn expandHome(buf: []u8, home: []const u8, path: []const u8) ![]u8 {
     const prefixes = [_][]const u8{ "~", "$HOME", "${HOME}" };
     for (prefixes) |p| {
         if (std.mem.eql(u8, path, p)) return std.fmt.bufPrint(buf, "{s}", .{home});
-        if (path.len > p.len and std.mem.startsWith(u8, path, p) and path[p.len] == '/')
+        if (path.len > p.len and std.mem.startsWith(u8, path, p) and std.fs.path.isSep(path[p.len]))
             return std.fmt.bufPrint(buf, "{s}{s}", .{ home, path[p.len..] });
     }
     return std.fmt.bufPrint(buf, "{s}", .{path});

@@ -32,6 +32,19 @@ pub const Thumbnail = enum {
     }
 };
 
+/// Which bottom corner of the screen the floating thumbnails sit in.
+pub const Corner = enum {
+    right,
+    left,
+
+    pub fn label(c: Corner) []const u8 {
+        return switch (c) {
+            .right => "Bottom Right",
+            .left => "Bottom Left",
+        };
+    }
+};
+
 /// When the magnifier shows while choosing an area: while Ctrl is held
 /// (hold); all the while pointing and dragging (always); or never.
 pub const Loupe = enum {
@@ -80,8 +93,11 @@ pub const Config = struct {
     beautify_shadow: bool = true,
     /// the floating thumbnail with more actions: after which results
     thumbnail: Thumbnail = .after_save,
-    /// how long the thumbnail stays (it stays while hovered)
-    quick_access_seconds: u16 = 8,
+    /// how long the thumbnail stays (it stays while hovered): 5 s, as
+    /// macOS's does
+    quick_access_seconds: u16 = 5,
+    /// the bottom corner it sits in: the right, as macOS's
+    quick_access_corner: Corner = .right,
     /// keep copied and saved captures in $XDG_STATE_HOME/shotlet/history
     history: bool = true,
     /// at most this many captures...
@@ -156,6 +172,7 @@ const core_keys = [_]keys.Key{
     .{ .name = "beautify_shadow", .field = "beautify_shadow", .kind = .flag },
     .{ .name = "thumbnail", .field = "thumbnail", .kind = .tag },
     .{ .name = "quick_access_seconds", .field = "quick_access_seconds", .kind = .{ .int = .{ .min = 1, .max = 3600 } } },
+    .{ .name = "quick_access_corner", .field = "quick_access_corner", .kind = .tag },
     .{ .name = "history", .field = "history", .kind = .flag },
     .{ .name = "history_max", .field = "history_max", .kind = .{ .int = .{ .min = 1, .max = 10000 } } },
     .{ .name = "history_max_mb", .field = "history_max_mb", .kind = .{ .int = .{ .min = 1, .max = 1 << 20 } } },

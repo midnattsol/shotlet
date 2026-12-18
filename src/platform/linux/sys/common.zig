@@ -23,6 +23,7 @@ pub fn check(rc: usize) !usize {
         .ACCES, .PERM => error.AccessDenied,
         .CONNREFUSED => error.ConnectionRefused,
         .NOTDIR => error.NotDir,
+        .ISDIR => error.IsDir,
         .NOTEMPTY => error.DirNotEmpty,
         .LOOP => error.SymLinkLoop, // expected with O_NOFOLLOW on a symlink
         .TIMEDOUT => error.Timeout,

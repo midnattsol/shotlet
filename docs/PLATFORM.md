@@ -46,6 +46,11 @@ never a file under `platform/linux/`, never `std.os.linux`, never the raw
   (analysis only, nothing is emitted). It catches what text cannot, like
   `std.DynLib` (no Windows support in std) or `c_ulong` being 32 bits.
 
+CI also runs `zig test src/portable_tests.zig` natively on Windows and macOS.
+This subset exercises geometry, scaling, shortcuts, recording timing and
+local file URIs without a desktop session. Capturing, displaying windows
+and using the clipboard still require a backend for each system.
+
 ## Backend selection
 
 - **Compile time, by OS.** `api.zig` switches on `builtin.os.tag`:

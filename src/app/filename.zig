@@ -26,8 +26,9 @@ fn format(buf: []u8, lt: clock.LocalTime) ![]u8 {
 
 /// `<dir>/<base><ext>`, or `<base>-2<ext>`, `-3`, ... (owned).
 fn candidate(gpa: std.mem.Allocator, dir: []const u8, base: []const u8, ext: []const u8, n: u32) ![]u8 {
-    if (n == 1) return std.fmt.allocPrint(gpa, "{s}/{s}{s}", .{ dir, base, ext });
-    return std.fmt.allocPrint(gpa, "{s}/{s}-{d}{s}", .{ dir, base, n, ext });
+    const sep = if (dir.len > 0 and std.fs.path.isSep(dir[dir.len - 1])) "" else std.fs.path.sep_str;
+    if (n == 1) return std.fmt.allocPrint(gpa, "{s}{s}{s}{s}", .{ dir, sep, base, ext });
+    return std.fmt.allocPrint(gpa, "{s}{s}{s}-{d}{s}", .{ dir, sep, base, n, ext });
 }
 
 const max_tries = 10_000;
@@ -44,6 +45,7 @@ pub fn writeUnique(gpa: std.mem.Allocator, dir: []const u8, base: []const u8, ex
 pub fn reserveUnique(gpa: std.mem.Allocator, dir: []const u8, base: []const u8, ext: []const u8) ![:0]u8 {
     const p = try writeUnique(gpa, dir, base, ext, "");
     defer gpa.free(p);
+    errdefer sys.unlink(p) catch {};
     return gpa.dupeSentinel(u8, p, 0);
 }
 
@@ -89,16 +91,12 @@ fn holds(gpa: std.mem.Allocator, path: []const u8, data: []const u8) bool {
 pub fn completeChosen(gpa: std.mem.Allocator, chosen: []u8, ext: []const u8) ![]u8 {
     if (std.ascii.endsWithIgnoreCase(chosen, ext)) return chosen;
     defer gpa.free(chosen);
-    const slash = std.mem.lastIndexOfScalar(u8, chosen, '/') orelse return error.BadPath;
-    return writeUnique(gpa, chosen[0..slash], chosen[slash + 1 ..], ext, "");
+    const dir = std.fs.path.dirname(chosen) orelse return error.BadPath;
+    return writeUnique(gpa, dir, std.fs.path.basename(chosen), ext, "");
 }
 
 /// The extension of `path` (".mp4"), or "" without one.
-pub fn extension(path: []const u8) []const u8 {
-    const name = path[(if (std.mem.lastIndexOfScalar(u8, path, '/')) |s| s + 1 else 0)..];
-    const dot = std.mem.lastIndexOfScalar(u8, name, '.') orelse return "";
-    return if (dot == 0) "" else name[dot..];
-}
+pub const extension = std.fs.path.extension;
 
 // --- tests ---
 

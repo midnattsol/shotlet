@@ -61,6 +61,7 @@ pub const createWrite = fs.createWrite;
 pub const createExclusive = fs.createExclusive;
 pub const writeFileExclusive = fs.writeFileExclusive;
 pub const writeFile = fs.writeFile;
+pub const copyAtomic = fs.copyAtomic;
 pub const writeAtomic = fs.writeAtomic;
 pub const openPrivateRegular = fs.openPrivateRegular;
 pub const checkPrivateDir = fs.checkPrivateDir;

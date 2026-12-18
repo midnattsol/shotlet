@@ -5,10 +5,12 @@
 // floating windows only: toplevels whose app id is
 // "io.github.midnattsol.Shotlet" and whose title is a role tag.
 //
-//   shotlet:quick       the after-capture thumbnail stack: bottom-left of
-//                       the monitor under the pointer, above other windows,
-//                       on every workspace, and the keyboard focus goes
-//                       back to the window that had it when it appeared
+//   shotlet:quick[:right|:left]
+//                       the after-capture thumbnail stack: in that bottom
+//                       corner (left without one) of the monitor under the
+//                       pointer, above other windows, on every workspace,
+//                       and the keyboard focus goes back to the window that
+//                       had it when it appeared
 //   shotlet:pin[:X:Y]  a pinned screenshot: above other windows, on every
 //                       workspace (it may take the focus when clicked);
 //                       with X:Y it first shows there (where the capture was)
@@ -199,9 +201,11 @@ export class ShotletWindows {
         if (r.width === 0 || r.height === 0)
             return;
         const area = win.get_work_area_for_monitor(Math.min(st.monitor, global.display.get_n_monitors() - 1));
-        // "shotlet:ROLE:X:Y", where Shotlet wants it
-        const [x, y] = st.role !== 'quick' ? win.get_title().split(':').slice(2, 4).map(Number)
-            : [area.x + EDGE, area.y + area.height - r.height - EDGE];
+        // "shotlet:ROLE:X:Y", where Shotlet wants it; "shotlet:quick:CORNER"
+        const parts = win.get_title().split(':');
+        const [x, y] = st.role !== 'quick' ? parts.slice(2, 4).map(Number)
+            : [parts[2] === 'right' ? area.x + area.width - r.width - EDGE : area.x + EDGE,
+                area.y + area.height - r.height - EDGE];
         if (Number.isInteger(x) && Number.isInteger(y) && (r.x !== x || r.y !== y))
             win.move_frame(true, x, y);
     }

@@ -22,11 +22,31 @@ wait_exit() { # wait_exit SECS: true once it exited; its status in RC (else empt
 wait_editor() { wait_log "${1:-10}" "startup: capture=" && sleep 0.8; }
 stop_shotlet() { alive && kill "$SHOT_PID" 2>/dev/null; wait "$SHOT_PID" 2>/dev/null; }
 
-# the thumbnail stack's newest card: bottom-left of monitor 0 (MH high),
-# 8 px from the edges plus the 32 px of shadow room the quick window
-# keeps (theme.card_room), 240x150
+# the thumbnail stack's newest card: in the bottom corner of monitor 0
+# (MW x MH) that QUICK_CORNER names (right, quick_access_corner's
+# default, or left), 8 px from the edges plus the 32 px of shadow room
+# the quick window keeps (theme.card_room), 240x150
+QUICK_CORNER=${QUICK_CORNER:-right}
 card_point() { # card_point DX DY: DX right of, DY up from its bottom-left
-    echo "$((40 + $1)) $((MH - 40 - $2))"
+    local x0=40
+    [ "$QUICK_CORNER" = right ] && x0=$((MW - 40 - 240))
+    echo "$((x0 + $1)) $((MH - 40 - $2))"
+}
+# card_box [W H]: "X0 Y0 X1 Y1", the screen's corner the cards sit in, W
+# wide and H high (default 300x200), for find_on
+card_box() {
+    local w=${1:-300} h=${2:-200}
+    if [ "$QUICK_CORNER" = right ]; then
+        echo "$((MW - w)) $((MH - h)) $MW $MH"
+    else
+        echo "0 $((MH - h)) $w $MH"
+    fi
+}
+# card_shadow [D]: "X Y", D px (default 16) in from the corner: the
+# shadow room beside the card, whose clicks reach the window below
+card_shadow() {
+    local d=${1:-16}
+    if [ "$QUICK_CORNER" = right ]; then echo "$((MW - d)) $((MH - d))"; else echo "$d $((MH - d))"; fi
 }
 
 # stop_kept [WHAT]: end this session's lasting shotlet processes (WHAT: an

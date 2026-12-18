@@ -38,7 +38,7 @@ pub fn poll(ed: *Editor) void {
     };
     log.info("drop: opened {s} ({d}x{d})", .{ path, ed.img.width, ed.img.height });
     var msg: [160]u8 = undefined;
-    const base = if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| path[i + 1 ..] else path;
+    const base = std.fs.path.basename(path);
     ed.tools.toast.show(.done, std.fmt.bufPrint(&msg, "Opened {s}", .{base}) catch "Opened", 2400);
 }
 

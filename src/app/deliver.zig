@@ -98,10 +98,10 @@ fn writePng(c: Ctx, data: []const u8, where: Where) !?[]u8 {
         const name = try std.fmt.bufPrint(&file_buf, "{s}.png", .{base});
         const target: Target = if (c.bus) |b| try askTarget(c.gpa, b, .{ .current_name = name, .current_folder = dir }, ".png", c.over) else .unavailable;
         switch (target) {
-            .path => |p| {
-                errdefer c.gpa.free(p);
-                try sys.writeFile(p, data);
-                return p;
+            .path => |file| {
+                errdefer file.abort(c.gpa);
+                try sys.writeAtomic(file.name, data, 0o600);
+                return file.name;
             },
             .cancelled => return null,
             .unavailable => std.log.warn("{s}: no file chooser portal; saving to {s}", .{ c.who, dir }),
@@ -120,17 +120,30 @@ fn saveDir(c: Ctx, buf: []u8) ![]u8 {
 /// A save dialog's answer, as the file to write.
 pub const Target = union(enum) {
     /// owned; over an existing file only when the dialog asked
-    path: []u8,
+    path: ChosenFile,
     cancelled,
     /// no save dialog on this desktop
     unavailable,
+};
+
+pub const ChosenFile = struct {
+    name: []u8,
+    reserved: bool,
+
+    pub fn abort(file: ChosenFile, gpa: std.mem.Allocator) void {
+        if (file.reserved) sys.unlink(file.name) catch {};
+        gpa.free(file.name);
+    }
 };
 
 /// Ask where to save a file of type `ext` (".png", ".mp4"); a name typed
 /// without it gets it (filename.completeChosen).
 pub fn askTarget(gpa: std.mem.Allocator, bus: *desktop.Bus, opts: desktop.SaveOptions, ext: []const u8, over: ?*window.Window) !Target {
     return switch (try desktop.askSavePath(gpa, bus, opts, over)) {
-        .chosen => |p| .{ .path = try filename.completeChosen(gpa, p, ext) },
+        .chosen => |p| blk: {
+            const reserved = !std.ascii.endsWithIgnoreCase(p, ext);
+            break :blk .{ .path = .{ .name = try filename.completeChosen(gpa, p, ext), .reserved = reserved } };
+        },
         .cancelled => .cancelled,
         .unavailable => .unavailable,
     };
@@ -174,7 +187,8 @@ pub fn failureText(buf: []u8, err: anyerror) []const u8 {
         error.ReadOnlyFileSystem => "the disk is read-only",
         error.NoSpaceLeft, error.DiskQuota => "the disk is full",
         error.NotFound, error.NotDir => "the folder does not exist",
-        error.NameTooLong, error.BadPath => "the path is too long or invalid",
+        error.IsDir => "choose a file instead of a folder",
+        error.NameTooLong, error.PathTooLong, error.BadPath => "the path is too long or invalid",
         else => @errorName(err),
     };
     return std.fmt.bufPrint(buf, "Not saved: {s}", .{why}) catch "Not saved";
@@ -220,7 +234,15 @@ pub const Entry = struct {
     }
 
     /// Save as savePng does; false when the save dialog was cancelled.
+    /// Save to the folder of a capture saved already, its file still
+    /// there, writes nothing and is done (a thumbnail's Ctrl+S after the
+    /// editor's Save, the history panel's Save): Save writes once, as
+    /// CleanShot X's does. Save As still writes where the dialog says.
     pub fn save(e: Entry, c: Ctx, where: Where) !bool {
+        if (where == .folder and e.savedFileExists()) {
+            std.log.info("{s}: already saved as {s}", .{ c.who, e.meta.saved });
+            return true;
+        }
         const data = try history.readFile(c.gpa, e.root, e.id, .image);
         defer c.gpa.free(data);
         const path = (try savePng(c, data, where)) orelse return false;
@@ -229,6 +251,10 @@ pub const Entry = struct {
         history.writeMeta(c.gpa, e.root, e.id, e.meta) catch |err|
             std.log.warn("{s}: could not record the saved path: {t}", .{ c.who, err });
         return true;
+    }
+
+    fn savedFileExists(e: Entry) bool {
+        return e.meta.saved.len > 0 and (sys.fileSize(e.meta.saved) catch null) != null;
     }
 
     /// Open it in the editor again (a new process).
@@ -308,4 +334,50 @@ test "Save writes into the folder under a new name each time" {
     const first = try sys.readFileAlloc(gpa, a, 16);
     defer gpa.free(first);
     try testing.expectEqualStrings("one", first);
+}
+
+fn countFiles(gpa: std.mem.Allocator, dir: []const u8) !usize {
+    const names = try sys.listDir(gpa, dir);
+    defer {
+        sys.freeNames(gpa, names);
+        gpa.free(names);
+    }
+    return names.len;
+}
+
+test "Save of a kept capture saved already writes no second file, unless the file is gone" {
+    const gpa = testing.allocator;
+    var tmp = try testutil.TmpDir.init("shotlet-deliver");
+    defer tmp.deinit();
+    const dir = tmp.path;
+    var cfg: config.Config = .{};
+    var line_buf: [600]u8 = undefined;
+    _ = @import("config/parse.zig").applyText(&cfg, try std.fmt.bufPrint(&line_buf, "save_dir={s}/shots\n", .{dir}));
+    cfg.copy_on_save = false;
+    var win: window.Window = undefined; // not touched: no copy
+    const c: Ctx = .{ .gpa = gpa, .env = .{ .session = undefined, .runtime_dir = "", .home = dir, .tz = "UTC" }, .cfg = &cfg, .bus = null, .win = &win, .who = "test" };
+    // the history entry, its image
+    const id = "1763740953123-0a1b2c3d";
+    var p_buf: env_mod.PathBuf = undefined;
+    sys.mkdirAll(try std.fmt.bufPrint(&p_buf, "{s}/hist/{s}", .{ dir, id }), 0o755);
+    var root_buf: env_mod.PathBuf = undefined;
+    const root = try std.fmt.bufPrint(&root_buf, "{s}/hist", .{dir});
+    try sys.writeFile(try history.entryPath(&p_buf, root, id, history.File.image.name()), "png");
+    // saved by the editor already
+    const first = (try savePng(c, "png", .folder)).?;
+    var meta: history.Meta = .{ .saved = first };
+    defer meta.deinit(gpa);
+    const e: Entry = .{ .root = root, .id = id, .meta = &meta };
+    var shots_buf: env_mod.PathBuf = undefined;
+    const shots = try std.fmt.bufPrint(&shots_buf, "{s}/shots", .{dir});
+
+    try testing.expect(try e.save(c, .folder));
+    try testing.expectEqual(@as(usize, 1), try countFiles(gpa, shots));
+    try testing.expectEqualStrings(first, meta.saved);
+
+    // the file was moved away: Save writes it again
+    try sys.unlink(first);
+    try testing.expect(try e.save(c, .folder));
+    try testing.expectEqual(@as(usize, 1), try countFiles(gpa, shots));
+    try testing.expect(meta.saved.len > 0 and (sys.fileSize(meta.saved) catch null) != null);
 }

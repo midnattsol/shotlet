@@ -61,6 +61,8 @@ fn shadowCache(key: ShadowKey) *material.ShadowCache {
 /// then over `dst`: cards fading in and out, or dimmed while dragged.
 pub fn compositeFaded(gpa: std.mem.Allocator, dst: Surface, card: Image, at: [2]i32, radius: f64, sh: ?theme.Shadow, alpha: f64, k: f64) !void {
     if (alpha <= 0.001) return;
+    // Fully visible cards need no intermediate shadow layer or alpha pass.
+    if (alpha >= 1) return place(dst, card, at, radius, sh, k);
     const box: Rect = .ofSize(card.w, card.h);
     const fr = if (sh) |s| material.shadowFootprint(box, s, k) else box;
     const lw: u32 = @intCast(fr.w);
@@ -109,6 +111,7 @@ pub const FitCache = struct {
     w: u32 = 0,
     h: u32 = 0,
     mode: FitMode = .auto,
+    bg: u32 = 0,
     src_ptr: usize = 0,
     src_w: u32 = 0,
     src_h: u32 = 0,
@@ -116,12 +119,12 @@ pub const FitCache = struct {
     /// `src` fitted into w x h by `mode` over `bg`.
     pub fn ensure(self: *FitCache, gpa: std.mem.Allocator, src: Image, w: u32, h: u32, mode: FitMode, bg: u32) ![]const u32 {
         const ptr = @intFromPtr(src.px.ptr);
-        if (self.w == w and self.h == h and self.mode == mode and self.src_ptr == ptr and self.src_w == src.w and self.src_h == src.h and self.px.len > 0)
+        if (self.w == w and self.h == h and self.mode == mode and self.bg == bg and self.src_ptr == ptr and self.src_w == src.w and self.src_h == src.h and self.px.len > 0)
             return self.px;
         gpa.free(self.px);
         self.* = .{};
         self.px = try gpa.alloc(u32, @as(usize, w) * h);
-        self.* = .{ .px = self.px, .w = w, .h = h, .mode = mode, .src_ptr = ptr, .src_w = src.w, .src_h = src.h };
+        self.* = .{ .px = self.px, .w = w, .h = h, .mode = mode, .bg = bg, .src_ptr = ptr, .src_w = src.w, .src_h = src.h };
         drawImage(gpa, .{ .px = self.px, .w = w, .h = h }, src, mode, bg);
         return self.px;
     }
@@ -198,6 +201,14 @@ test "a placed card keeps its corners clear and casts a shadow below" {
     try testing.expectEqual(@as(u32, 0), dst[0]);
 }
 
+test "a fully visible card needs no temporary layer" {
+    var dst: [16 * 16]u32 = @splat(0);
+    const card: [8 * 8]u32 = @splat(0xFF336699);
+    var empty = std.heap.FixedBufferAllocator.init(&.{});
+    try compositeFaded(empty.allocator(), .{ .px = &dst, .w = 16, .h = 16 }, .{ .px = &card, .w = 8, .h = 8 }, .{ 4, 4 }, 2, null, 1, 1);
+    try testing.expectEqual(0xFF336699, dst[8 * 16 + 8]);
+}
+
 test "a faded card is the placed card at that opacity" {
     const gpa = testing.allocator;
     var dst: [60 * 60]u32 = @splat(0);
@@ -234,6 +245,9 @@ test "the fit cache redraws only when something changed" {
     try testing.expectEqual(a.ptr, b.ptr);
     const c = try fc.ensure(gpa, .{ .px = &pic, .w = 4, .h = 4 }, 6, 8, .contain, 0xFF000000);
     try testing.expectEqual(@as(usize, 48), c.len);
+    try testing.expectEqual(0xFF000000, c[0]);
+    const light = try fc.ensure(gpa, .{ .px = &pic, .w = 4, .h = 4 }, 6, 8, .contain, 0xFFFFFFFF);
+    try testing.expectEqual(0xFFFFFFFF, light[0]);
     const icon = try dragIcon(gpa, .{ .px = &pic, .w = 4, .h = 4 }, 40, 25, 1);
     defer gpa.free(icon);
     try testing.expectEqual(@as(u32, 0), icon[0]);

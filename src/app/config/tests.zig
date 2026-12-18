@@ -68,6 +68,7 @@ test "every key round-trips through the file" {
         \\beautify_shadow=false
         \\thumbnail=never
         \\quick_access_seconds=20
+        \\quick_access_corner=left
         \\history=false
         \\history_max=9
         \\history_max_mb=64

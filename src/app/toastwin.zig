@@ -5,7 +5,8 @@
 //! where none can run): an "i" instead of the check, as wide as its words
 //! need and up for longer. Placed like the
 //! thumbnail: a layer surface where there is layer shell, else a window
-//! titled shotlet:quick that the GNOME extension puts bottom-left, above,
+//! titled shotlet:quick (no corner) that the GNOME extension puts
+//! bottom-left, above,
 //! without the keyboard focus. A click closes it.
 
 const std = @import("std");

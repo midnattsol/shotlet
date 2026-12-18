@@ -98,10 +98,10 @@ pub fn paint(gpa: std.mem.Allocator, buf: []u32, bw: u32, bh: u32, k: f64, v: *c
     if (v.menu) {
         drawMenu(&cv, k, v);
     } else {
-        badge(&cv, k, v);
         if (v.hovered) controls(&cv, k, v);
+        badge(&cv, k, v);
+        if (v.notice) |n| n.draw(&cv, .ofSize(cw, ch), v.now, k, v.th);
     }
-    if (v.notice) |n| n.draw(&cv, .ofSize(cw, ch), v.now, k, v.th);
     const at = px(pad, k);
     fui.compositeFaded(gpa, .{ .px = buf, .w = bw, .h = bh }, .{ .px = card, .w = cw, .h = ch }, .{ at, at }, 12 * k, v.th.card_shadow, v.alpha, k) catch {};
 }
@@ -131,7 +131,7 @@ fn drawMenu(cv: *render.Canvas, k: f64, v: *const View) void {
 }
 
 fn controls(cv: *render.Canvas, k: f64, v: *const View) void {
-    cv.fillRect(0, 0, cv.w, cv.h, v.th.scrim(.soft));
+    cv.fillRect(0, 0, cv.w, cv.h, v.th.scrim(.veil));
     for ([_]Control{ .close, .trim }) |c| {
         const r = controlRect(c);
         const icon: @import("../icons.zig").Icon = if (c == .close) .close else .scissors;
@@ -139,7 +139,7 @@ fn controls(cv: *render.Canvas, k: f64, v: *const View) void {
     }
     for ([_]Control{ .copy, .save_as }) |c| {
         const label = if (c == .copy) "Copy" else "Save as\u{2026}";
-        fui.pillButton(cv, scale.rect(controlRect(c), k), label, .light, 13, .{ .hot = v.hover == c }, k, v.th);
+        fui.pillButton(cv, scale.rect(controlRect(c), k), label, if (c == .copy) .primary else .light, 13, .{ .hot = v.hover == c }, k, v.th);
     }
 }
 

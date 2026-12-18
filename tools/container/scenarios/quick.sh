@@ -29,10 +29,10 @@ scenario_quick() {
     check "  ... as a layer-shell surface" any_log 1 "quick access: showing .*\(layer shell\)"
     wait_until 5 card_red
     shot 0 thumb
-    check "  ... bottom-left, above the other app" card_red
+    check "  ... bottom-right (quick_access_corner's default), above the other app" card_red
     keys a b c
     check "the other app keeps the keyboard (typing reaches it)" app_said 3 "^text c"
-    check "a click beside the card (its shadow) reaches the app below" click_app 0 14 $((MH - 14))
+    check "a click beside the card (its shadow) reaches the app below" click_app 0 $(card_shadow 14)
     click_app 0 $((MW / 2)) $((MH / 2))
     check "  ... and the thumbnail stays above it" card_red
     hover_card

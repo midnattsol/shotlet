@@ -24,8 +24,8 @@ quick_shown() {
     check "  ... placed by the GNOME extension" grep -q "placed by the GNOME extension" "$SHOT_LOG"
     sleep 1.5
     shot 0 thumb
-    check "thumbnail shows bottom-left" find_on 0 "$PEN_RED" 40 4 0 700 300 900
-    check "  ... above the other app (not covered)" find_on 0 "$PEN_RED" 40 4 0 700 300 900
+    check "thumbnail shows bottom-right (quick_access_corner's default)" find_on 0 "$PEN_RED" 40 4 $(card_box)
+    check "  ... above the other app (not covered)" find_on 0 "$PEN_RED" 40 4 $(card_box)
     keys a b c
     check "the other app keeps the keyboard focus (typing reaches it)" app_said 3 "^text abc" target
 }
@@ -48,13 +48,13 @@ quick_copy() {
 quick_click_through() {
     : >"$OUT/target.clicks"
     n0=$(grep -c "^click" "$OUT/target.log")
-    click 0 16 884
+    click 0 $(card_shadow)
     sleep 0.5
     check "a click beside the thumbnail reaches the window below" test "$(grep -c "^click" "$OUT/target.log")" -gt "$n0"
     click 0 800 300
     sleep 0.8
     shot 0 after-click
-    check "  ... and the thumbnail stays above it" find_on 0 "$PEN_RED" 40 4 0 700 300 900
+    check "  ... and the thumbnail stays above it" find_on 0 "$PEN_RED" 40 4 $(card_box)
 }
 
 # drag out into the app
@@ -64,7 +64,7 @@ quick_drop_texture() {
     check "  ... and the thumbnail goes away" any_log 5 "quick access: dropped"
     sleep 0.5
     shot 0 dropped
-    check "  ... from the screen" no_find_on 0 "$PEN_RED" 40 4 0 700 300 900
+    check "  ... from the screen" no_find_on 0 "$PEN_RED" 40 4 $(card_box)
 }
 
 # as a file: an app that asks for text/uri-list
@@ -158,7 +158,8 @@ open_settings() {
 # the quick-access, history and GNOME integration settings, from the
 # keyboard (SHOTLET_SETTINGS_FOCUS=n focuses the n-th control: 3 Reset
 # permissions (4 while a token is stored: 3 is Choose again), 4 magnifier
-# choice, 5 thumbnail choice, 7 seconds +, 13 Clear history, 15 Enable)
+# choice, 5 thumbnail choice, 6 corner choice, 8 seconds +, 14 Clear
+# history, 16 Enable)
 scenario_settings() {
     drv_ready Meta-0
     settings_reset
@@ -166,14 +167,16 @@ scenario_settings() {
     check "the magnifier choice goes to always" cfg_has loupe=always
     open_settings 5 space
     check "the thumbnail choice goes to after Copy and Save" cfg_has thumbnail=after_copy_and_save
-    open_settings 7 enter
-    check "  ... and + makes it stay longer" cfg_has quick_access_seconds=10
+    open_settings 6 space
+    check "the corner choice goes to bottom left" cfg_has quick_access_corner=left
+    open_settings 8 enter
+    check "  ... and + makes it stay longer (5 s by default)" cfg_has quick_access_seconds=8
     mkdir -p "$XDG_STATE_HOME/shotlet/history/1795280000000-0000abcd"
-    open_settings 13 enter
+    open_settings 14 enter
     check "Clear history asks first" test -e "$XDG_STATE_HOME/shotlet/history/1795280000000-0000abcd"
-    open_settings 13 enter enter
+    open_settings 14 enter enter
     check "  ... and a second press empties it" test ! -e "$XDG_STATE_HOME/shotlet/history/1795280000000-0000abcd"
-    open_settings 15 enter
+    open_settings 16 enter
     check "Enable installs the GNOME Shell extension" test -f "$XDG_DATA_HOME/gnome-shell/extensions/$EXT_UUID/extension.js"
     check "  ... enabled for the next login" eval 'gsettings get org.gnome.shell enabled-extensions | grep -q "$EXT_UUID"'
     settings_snapped

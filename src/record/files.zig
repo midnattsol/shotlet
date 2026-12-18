@@ -31,21 +31,6 @@ pub fn copyToClipboard(gpa: std.mem.Allocator, win: *window.Window, path: []cons
     try win.setClipboardFile(if (bytes.len > 0) &both else both[0..1], uri, bytes);
 }
 
-/// Copy `src` byte for byte to a new path `dst` (never over a file).
-pub fn copyFile(gpa: std.mem.Allocator, src: []const u8, dst: []const u8) !void {
-    const in = try sys.openRead(src);
-    defer sys.close(in);
-    const out = try sys.createExclusive(dst, 0o644);
-    defer sys.close(out);
-    const buf = try gpa.alloc(u8, 1 << 20);
-    defer gpa.free(buf);
-    while (true) {
-        const n = try sys.read(in, buf);
-        if (n == 0) break;
-        try sys.writeAllBlocking(out, buf[0..n]);
-    }
-}
-
 /// Ask where (the desktop's save dialog, as a screenshot's Save As does:
 /// deliver.askTarget) and copy the recording there; the new path, or null
 /// when cancelled.
@@ -53,25 +38,22 @@ pub fn saveAs(gpa: std.mem.Allocator, env: env_mod.Env, bus: *desktop.Bus, src: 
     var dir_buf: [1024]u8 = undefined;
     const cfg = config.load(gpa, env.home);
     const dir = try settings_mod.outputDir(gpa, &cfg.record, env.home, &dir_buf);
-    const slash = std.mem.lastIndexOfScalar(u8, src, '/') orelse return error.BadPath;
-    const opts: desktop.SaveOptions = .{ .title = "Save Recording", .current_name = src[slash + 1 ..], .current_folder = dir };
-    const path = switch (try deliver.askTarget(gpa, bus, opts, filename.extension(src), null)) {
+    const name = std.fs.path.basename(src);
+    const opts: desktop.SaveOptions = .{ .title = "Save Recording", .current_name = name, .current_folder = dir };
+    const file = switch (try deliver.askTarget(gpa, bus, opts, filename.extension(src), null)) {
         .path => |p| p,
         .cancelled => return null,
         .unavailable => return error.NoFileChooser,
     };
-    errdefer gpa.free(path);
-    if (std.mem.eql(u8, path, src)) return path;
-    // the chooser asked before replacing a file (or the name is ours,
-    // reserved with its extension added)
-    sys.unlink(path) catch {};
-    try copyFile(gpa, src, path);
+    errdefer file.abort(gpa);
+    const path = file.name;
+    if (!std.mem.eql(u8, path, src)) try sys.copyAtomic(src, path, 0o600);
     return path;
 }
 
 const testutil = @import("../testutil.zig");
 
-test "copyFile copies and never overwrites" {
+test "failed replacement preserves the recording, successful replacement commits it" {
     const gpa = std.testing.allocator;
     var tmp = try testutil.TmpDir.init("shotlet-files");
     defer tmp.deinit();
@@ -80,10 +62,15 @@ test "copyFile copies and never overwrites" {
     const pa = try tmp.join(&a, "a.mp4");
     const pb = try tmp.join(&b, "b.mp4");
     try tmp.write("a.mp4", "video bytes");
-    try copyFile(gpa, pa, pb);
+    try tmp.write("b.mp4", "original");
+    // A directory opens for reading on Linux but fails during the copy.
+    try std.testing.expectError(error.IsDir, sys.copyAtomic(tmp.path, pb, 0o600));
+    const original = try sys.readFileAlloc(gpa, pb, 64);
+    defer gpa.free(original);
+    try std.testing.expectEqualStrings("original", original);
+    try sys.copyAtomic(pa, pb, 0o600);
     const got = try sys.readFileAlloc(gpa, pb, 64);
     defer gpa.free(got);
     try std.testing.expectEqualStrings("video bytes", got);
-    try std.testing.expectError(error.PathAlreadyExists, copyFile(gpa, pa, pb));
     try std.testing.expectEqualStrings("image/gif", mimeOf("/x/A.GIF"));
 }

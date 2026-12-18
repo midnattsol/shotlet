@@ -26,7 +26,7 @@ pub const Control = enum { body, close, annotate, pin, primary, secondary, menu,
 pub const menu_items = [_]struct { label: []const u8, action: Action }{
     .{ .label = "Copy", .action = .copy },
     .{ .label = "Save", .action = .save },
-    .{ .label = "Save As...", .action = .save_as },
+    .{ .label = "Save as\u{2026}", .action = .save_as },
     .{ .label = "Show in Files", .action = .show_in_files },
     .{ .label = "Annotate", .action = .annotate },
     .{ .label = "Pin to screen", .action = .pin },
@@ -46,7 +46,7 @@ pub const Action = enum {
         return switch (a) {
             .copy => "Copy",
             .save => "Save",
-            .save_as => "Save As...",
+            .save_as => "Save as\u{2026}",
             .annotate => "Annotate",
             .pin => "Pin to screen",
             .close => "Close",
@@ -58,25 +58,70 @@ pub const Action = enum {
 /// Whether menu item `a` is dimmed (does nothing): Annotate without the
 /// annotations to reopen, Show in Files until the capture is saved (the
 /// kept copy lives in Shotlet's own state folder, no place to send
-/// anyone).
+/// anyone), Save once it is (done; Save As... still saves elsewhere).
 pub fn menuDim(a: Action, editable: bool, saved: bool) bool {
     return switch (a) {
         .annotate => !editable,
         .show_in_files => !saved,
+        .save => saved,
         else => false,
     };
 }
 
-test "Annotate and Show in Files dim until they apply" {
+/// Move within the visible menu. Copy and Close are always available.
+pub fn nextRow(current: ?u8, backward: bool, editable: bool, saved: bool) u8 {
+    const n: u8 = menu_items.len;
+    var row: u8 = current orelse if (backward) @as(u8, 0) else n - 1;
+    while (true) {
+        row = if (backward) (row + n - 1) % n else (row + 1) % n;
+        if (!menuDim(menu_items[row].action, editable, saved)) return row;
+    }
+}
+
+test "menu navigation wraps and skips disabled actions" {
+    try std.testing.expectEqual(Action.copy, menu_items[nextRow(null, false, false, false)].action);
+    try std.testing.expectEqual(Action.close, menu_items[nextRow(0, true, true, true)].action);
+    try std.testing.expectEqual(Action.save_as, menu_items[nextRow(0, false, true, true)].action);
+    try std.testing.expectEqual(Action.pin, menu_items[nextRow(2, false, false, false)].action);
+}
+
+test "Annotate and Show in Files dim until they apply, Save once done" {
     try std.testing.expect(menuDim(.show_in_files, true, false));
     try std.testing.expect(!menuDim(.show_in_files, false, true));
     try std.testing.expect(menuDim(.annotate, false, true));
     try std.testing.expect(!menuDim(.annotate, true, false));
     try std.testing.expect(!menuDim(.copy, false, false));
+    try std.testing.expect(menuDim(.save, true, true));
+    try std.testing.expect(!menuDim(.save, true, false));
+    try std.testing.expect(!menuDim(.save_as, true, true));
 }
 
-/// The bottom buttons: Save (which ends the card) and Copy.
-pub const pill_actions = [2]Action{ .save, .copy };
+/// The bottom buttons: Save (which ends the card) and Copy until the
+/// capture is saved; then Copy alone, across both (Save is done, as
+/// CleanShot X's Save writes to the folder without asking; Save As...
+/// is in the menu).
+pub fn pillActions(saved: bool) []const Action {
+    return if (saved) &.{.copy} else &.{ .save, .copy };
+}
+
+/// What a card shows that changes where its controls are.
+pub const Look = struct { menu: bool = false, saved: bool = false };
+
+/// Where control `c` is on a card whose capture is `saved` or not, null
+/// when the card has none: saved, the primary button takes both
+/// buttons' room.
+pub fn placedRect(c: Control, saved: bool) ?Rect {
+    if (!saved) return controlRect(c);
+    return switch (c) {
+        .secondary => null,
+        .primary => blk: {
+            const a = controlRect(.primary);
+            const b = controlRect(.secondary);
+            break :blk .{ .x = a.x, .y = a.y, .w = b.x + b.w - a.x, .h = a.h };
+        },
+        else => controlRect(c),
+    };
+}
 
 /// What is under a logical point.
 pub const Hit = struct { card: usize = 0, control: Control, item: u8 = 0 };
@@ -111,20 +156,22 @@ pub fn menuTop() i32 {
     return cardmenu.top(menu_items.len, card_h);
 }
 
-/// Hit test at logical x, y with n cards (menu: whether each card shows
-/// its menu).
-pub fn hitTest(x: i32, y: i32, h: i32, n: usize, menus: []const bool, hint: bool) ?Hit {
+/// Hit test at logical x, y with n cards (looks: whether each card shows
+/// its menu, and whether its capture is saved).
+pub fn hitTest(x: i32, y: i32, h: i32, n: usize, looks: []const Look, hint: bool) ?Hit {
     for (0..n) |i| {
         const r = cardRect(i, h);
         if (!r.contains(x, y)) continue;
         const lx = x - r.x;
         const ly = y - r.y;
-        if (i < menus.len and menus[i]) {
+        const look: Look = if (i < looks.len) looks[i] else .{};
+        if (look.menu) {
             if (cardmenu.rowAt(menu_items.len, card_h, ly)) |row| return .{ .card = i, .control = .menu, .item = @intCast(row) };
             return .{ .card = i, .control = .body };
         }
         for ([_]Control{ .close, .annotate, .pin, .primary, .secondary }) |c| {
-            if (controlRect(c).contains(lx, ly)) return .{ .card = i, .control = c };
+            const cr = placedRect(c, look.saved) orelse continue;
+            if (cr.contains(lx, ly)) return .{ .card = i, .control = c };
         }
         return .{ .card = i, .control = .body };
     }
@@ -141,7 +188,7 @@ test "layout: newest card in the corner, controls where the mockup has them" {
     const h: i32 = @intCast(sz[1]);
     try t.expectEqual(@as(i32, h - pad - 150), cardRect(0, h).y);
     try t.expect(cardRect(1, h).y < cardRect(0, h).y);
-    const none = [_]bool{ false, false };
+    const none = [_]Look{ .{}, .{} };
     // close top-left, pin top-right, the two buttons at the bottom
     const r0 = cardRect(0, h);
     try t.expectEqual(Control.close, hitTest(r0.x + 12, r0.y + 12, h, 2, &none, false).?.control);
@@ -149,14 +196,19 @@ test "layout: newest card in the corner, controls where the mockup has them" {
     try t.expectEqual(Control.primary, hitTest(r0.x + 20, r0.y + card_h - 20, h, 2, &none, false).?.control);
     try t.expectEqual(Control.secondary, hitTest(r0.x + card_w - 20, r0.y + card_h - 20, h, 2, &none, false).?.control);
     // Save, then Copy; Show in Files is in the menu
-    try t.expectEqual(Action.save, pill_actions[0]);
-    try t.expectEqual(Action.copy, pill_actions[1]);
+    try t.expectEqualSlices(Action, &.{ .save, .copy }, pillActions(false));
+    // saved: Copy alone, across both buttons' room
+    try t.expectEqualSlices(Action, &.{.copy}, pillActions(true));
+    const saved = [_]Look{ .{ .saved = true }, .{} };
+    try t.expectEqual(Control.primary, hitTest(r0.x + 20, r0.y + card_h - 20, h, 2, &saved, false).?.control);
+    try t.expectEqual(Control.primary, hitTest(r0.x + card_w - 20, r0.y + card_h - 20, h, 2, &saved, false).?.control);
+    try t.expect(placedRect(.secondary, true) == null);
     try t.expectEqual(Control.body, hitTest(r0.x + 120, r0.y + 70, h, 2, &none, false).?.control);
     try t.expectEqual(@as(usize, 1), hitTest(r0.x + 120, cardRect(1, h).y + 70, h, 2, &none, false).?.card);
     // the shadow margin is not a card
     try t.expect(hitTest(4, h - 4, h, 2, &none, false) == null);
     // a card's menu takes its clicks
-    const menus = [_]bool{ true, false };
+    const menus = [_]Look{ .{ .menu = true }, .{} };
     const m = hitTest(r0.x + 50, r0.y + menuTop() + menu_row * 2 + 5, h, 2, &menus, false).?;
     try t.expectEqual(Control.menu, m.control);
     try t.expectEqual(Action.save_as, menu_items[m.item].action);

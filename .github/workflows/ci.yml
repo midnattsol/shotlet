@@ -52,3 +52,17 @@ jobs:
 
       - name: Cross-compile arm64
         run: zig build -Doptimize=safe -Dtarget=aarch64-linux-gnu.2.31
+
+  portable:
+    name: Native core tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.0
+      - run: zig test src/portable_tests.zig

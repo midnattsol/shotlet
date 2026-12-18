@@ -1,7 +1,7 @@
 //! `shotlet quick-video ROOT ID`: the floating thumbnail of a finished
-//! recording, in the bottom-left corner like the screenshot thumbnail
-//! (a layer-shell surface, or a "shotlet:quick" window the GNOME Shell
-//! extension places). Hovering plays the filmstrip; Copy puts the file on
+//! recording, in the bottom corner the screenshot thumbnail uses
+//! (quick_access_corner: a layer-shell surface, or a "shotlet:quick:..."
+//! window the GNOME Shell extension places). Hovering plays the filmstrip; Copy puts the file on
 //! the clipboard (text/uri-list, and the video itself as video/mp4 or
 //! image/gif); Save as… copies it elsewhere, and the card goes (Alt held
 //! keeps it); the scissors open the trim window; dragging it drops the
@@ -30,6 +30,7 @@ const notice_mod = @import("../ui/notice.zig");
 const Notice = notice_mod.Notice;
 const focus = @import("../ui/focus.zig");
 const deliver = @import("../app/deliver.zig");
+const config = @import("../app/config.zig");
 const card = @import("../ui/recui/vidcard.zig");
 const keepvid = @import("keepvid.zig");
 const files = @import("files.zig");
@@ -47,6 +48,7 @@ const Quick = struct {
     thumb: png.Image,
     strip: ?png.Image,
     strip_n: u32 = 0,
+    pic_buf: []u32 = &.{},
     /// the desktop's appearance (motion.enabled follows it too)
     th: theme.Theme,
     hover: ?card.Control = null,
@@ -72,6 +74,9 @@ const Quick = struct {
     end_at: i64 = 0,
     /// where Save as… put it last (owned), for Show in Files
     saved: ?[]u8 = null,
+    /// in the bottom-right corner, else the bottom-left
+    /// (quick_access_corner, as the screenshot thumbnail)
+    right: bool = true,
 
     fn factor(self: *const Quick) f64 {
         return scale.of(self.win.scale120);
@@ -87,27 +92,38 @@ const Quick = struct {
     fn picture(self: *const Quick, now: i64) struct { px: []const u32, w: u32, h: u32 } {
         if (self.stripAt(now)) |i| if (self.strip) |s| {
             const pw = s.width / self.strip_n;
-            return .{ .px = stripPic(s, pw, i, &pic_buf), .w = pw, .h = s.height };
+            return .{ .px = stripPic(s, pw, i, self.pic_buf), .w = pw, .h = s.height };
         };
         return .{ .px = self.thumb.pixels, .w = self.thumb.width, .h = self.thumb.height };
     }
 
     /// The strip picture playing at `now` (hovered), else null.
     fn stripAt(self: *const Quick, now: i64) ?u32 {
-        if (self.hover == null or self.strip_n <= 1 or self.strip == null) return null;
+        if (self.hover == null or self.menu or self.pic_buf.len == 0) return null;
         return @intCast(@mod(@divTrunc(now - self.play_from, frame_ms), self.strip_n));
     }
 
-    var pic_buf: [strip_max_px]u32 = undefined;
-    const strip_max_px = 256 * 256;
+    // A portrait frame can be taller than 256 px. Allocate exactly one
+    // full frame and fall back to the poster on inconsistent metadata.
+    fn frameSize(width: u32, height: u32, n: u32) usize {
+        if (n <= 1 or width % n != 0) return 0;
+        return @as(usize, width / n) * height;
+    }
 
-    fn stripPic(s: png.Image, pw: u32, i: u32, buf: *[strip_max_px]u32) []const u32 {
-        const n = @min(@as(usize, pw) * s.height, buf.len);
+    fn stripPic(s: png.Image, pw: u32, i: u32, buf: []u32) []const u32 {
         for (0..s.height) |y| {
-            if ((y + 1) * pw > n) break;
             @memcpy(buf[y * pw ..][0..pw], s.pixels[y * s.width + i * pw ..][0..pw]);
         }
-        return buf[0..n];
+        return buf;
+    }
+
+    fn nextWakeMs(self: *const Quick, now: i64) i32 {
+        if (self.dirty or self.life.busy(now)) return 16;
+        var wait: i64 = 1000;
+        if (self.stripAt(now) != null) wait = frame_ms - @mod(now - self.play_from, frame_ms);
+        if (self.notice.left(now)) |left| wait = @min(wait, left);
+        if (self.end_at != 0) wait = @min(wait, self.end_at - now);
+        return @intCast(@max(1, wait));
     }
 
     fn render(self: *Quick) !void {
@@ -157,13 +173,14 @@ const Quick = struct {
                 if (h != null and self.hover == null) self.play_from = sys.monoMs();
                 if (h != self.hover) self.dirty = true;
                 self.hover = h;
-                if (self.press.held() == .body and !self.drag.active and self.press.dragged(m.x, m.y, self.factor())) {
+                if (self.press.held() == .body and !self.menu and !self.drag.active and self.press.dragged(m.x, m.y, self.factor())) {
                     self.press.cancel();
                     self.startDrag() catch |err| log.warn("drag failed: {t}", .{err});
                 }
                 self.win.setCursor(self.cursor()) catch {};
             },
             .pointer_button => |b| if (b.button == .right and b.pressed) {
+                self.press.cancel();
                 if (self.hitAt(b.x, b.y) != null) self.menu = !self.menu;
                 // the rows take the place of the buttons under the pointer
                 self.hover = self.hitAt(b.x, b.y);
@@ -191,11 +208,23 @@ const Quick = struct {
             .s => self.act(.save_as),
             else => {},
         };
-        if (focus.action(k, .none) != .close) return;
-        if (self.menu) {
-            self.menu = false;
-            self.dirty = true;
-        } else self.act(.close);
+        if (!self.menu) {
+            if (focus.action(k, .none) == .close) self.act(.close);
+            return;
+        }
+        const a = focus.action(k, .all) orelse return;
+        self.dirty = true;
+        const row = for (card.menu_items, 0..) |item, i| {
+            if (self.hover == item.control) break i;
+        } else null;
+        switch (a) {
+            .close => self.menu = false,
+            .activate => if (row) |i| self.act(card.menu_items[i].control),
+            .next, .prev => {
+                const i = focus.cycle(card.menu_items.len, row, if (a == .next) .next else .prev).?;
+                self.hover = card.menu_items[i].control;
+            },
+        }
     }
 
     /// The hand over the picture, which drags the file out (closed while
@@ -266,6 +295,7 @@ const Quick = struct {
         const uri = try uri_mod.fileUriList(self.gpa, self.info.path);
         errdefer self.gpa.free(uri);
         const poster = try history.readFile(self.gpa, self.root, self.id, .thumb);
+        errdefer self.gpa.free(poster);
         try self.drag.start(&self.win, poster, uri, null);
         self.dirty = true;
         log.info("dragging {s}", .{self.info.path});
@@ -294,12 +324,9 @@ const Quick = struct {
     }
 
     fn open(self: *Quick) !void {
-        self.layer = try floatwin.open(&self.win, .{
-            .size = card.windowSize(),
-            .anchor = .{ .bottom = true, .left = true },
-            .margin = .{ 0, 0, 8, 8 },
-            .namespace = "shotlet-quick-video",
-        });
+        var at = floatwin.bottomCorner(self.right, card.windowSize(), 8);
+        at.namespace = "shotlet-quick-video";
+        self.layer = try floatwin.open(&self.win, at);
         const p = card.pad;
         try self.win.setInputRegion(0, &.{.{ .x = p, .y = p, .w = card.card_w, .h = card.card_h }});
     }
@@ -321,6 +348,9 @@ pub fn run(gpa: std.mem.Allocator, env: Env, root: []const u8, id: []const u8) !
     defer if (strip) |*s| s.deinit(gpa);
     var n_pics: u32 = 0;
     if (vi.info.strip.len > 0) n_pics = @intCast(std.mem.count(u8, vi.info.strip, ",") + 1);
+    const size = if (strip) |s| Quick.frameSize(s.width, s.height, n_pics) else 0;
+    const frame: []u32 = gpa.alloc(u32, size) catch &.{};
+    defer gpa.free(frame);
     text.init(gpa);
     defer text.deinit();
     var q: Quick = .{
@@ -334,6 +364,8 @@ pub fn run(gpa: std.mem.Allocator, env: Env, root: []const u8, id: []const u8) !
         .thumb = thumb,
         .strip = strip,
         .strip_n = n_pics,
+        .pic_buf = frame,
+        .right = config.load(gpa, env.home).quick_access_corner == .right,
     };
     defer q.win.deinit();
     defer if (q.saved) |p| gpa.free(p);
@@ -342,7 +374,7 @@ pub fn run(gpa: std.mem.Allocator, env: Env, root: []const u8, id: []const u8) !
     while (!q.done) {
         try q.win.flush();
         var fds = [_]sys.pollfd{.{ .fd = q.win.pollFd(), .events = sys.POLL.IN, .revents = 0 }};
-        _ = try sys.poll(&fds, q.win.pollTimeoutMs(if (q.hover != null or q.life.busy(sys.monoMs())) 16 else 200));
+        _ = try sys.poll(&fds, q.win.pollTimeoutMs(q.nextWakeMs(sys.monoMs())));
         while (try q.win.nextEventTimeout(0)) |ev| q.onEvent(ev);
         q.checkDrag();
         q.tick();
@@ -350,4 +382,20 @@ pub fn run(gpa: std.mem.Allocator, env: Env, root: []const u8, id: []const u8) !
     }
     q.win.closeWindow();
     if (q.win.hasClipboard()) try q.win.serveClipboard();
+}
+
+test "portrait filmstrip uses the entire frame and rejects inconsistent widths" {
+    const gpa = std.testing.allocator;
+    const n = Quick.frameSize(384, 342, 2);
+    try std.testing.expectEqual(192 * 342, n);
+    const pixels = try gpa.alloc(u32, 2 * n);
+    defer gpa.free(pixels);
+    @memset(pixels, 0);
+    pixels[pixels.len - 1] = 123;
+    const buf = try gpa.alloc(u32, n);
+    defer gpa.free(buf);
+    const pic = Quick.stripPic(.{ .pixels = pixels, .width = 384, .height = 342 }, 192, 1, buf);
+    try std.testing.expectEqual(123, pic[n - 1]);
+    try std.testing.expectEqual(0, Quick.frameSize(384, 342, 0));
+    try std.testing.expectEqual(0, Quick.frameSize(383, 342, 2));
 }

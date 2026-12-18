@@ -46,6 +46,7 @@ pub const Card = struct {
     life: motion.Life = .{},
     deadline_ms: i64,
     menu: bool = false,
+    dragged: bool = false,
     /// how far its hover controls show (0..1)
     hov: motion.Tween = .{ .dur_ms = theme.motion_fast },
     /// "Copied", "Saved" over it for a moment
@@ -54,6 +55,12 @@ pub const Card = struct {
     ending: bool = false,
     /// it was fading at the last tick (one more frame shows the end)
     fading: bool = false,
+
+    /// Its capture was saved (by the editor, the capture mode or the
+    /// card): Save is done, the card offers Copy alone.
+    pub fn saved(self: *const Card) bool {
+        return self.meta.saved.len > 0;
+    }
 
     fn deinit(self: *Card, gpa: std.mem.Allocator) void {
         self.meta.deinit(gpa);
@@ -84,8 +91,6 @@ pub const Quick = struct {
     /// keyboard focus: card index and control
     focus: ?Hit = null,
     dirty: bool = true,
-    /// the card being dragged out, and the drag
-    dragging: ?usize = null,
     drag: fui.DragOut = .{},
     /// the desktop's appearance (quick.setup loads it)
     th: theme.Theme = theme.of(.{}),
@@ -101,6 +106,11 @@ pub const Quick = struct {
     pub const tick = input.tick;
     pub const nextWakeMs = input.nextWakeMs;
     pub const render = card_draw.render;
+
+    /// The cards sit in the bottom-right corner (quick_access_corner).
+    fn right(self: *const Quick) bool {
+        return self.cfg.quick_access_corner == .right;
+    }
 
     /// Physical px per logical px.
     pub fn factor(self: *const Quick) f64 {
@@ -167,6 +177,28 @@ pub const Quick = struct {
     /// Put the entry's card at the bottom of the stack (replacing an
     /// older card of the same capture).
     pub fn add(self: *Quick, root: []const u8, id: []const u8) !void {
+        try self.cards.ensureUnusedCapacity(self.gpa, 1);
+        const card = try self.loadCard(root, id);
+        // No fallible operation between removing the old card and
+        // transferring ownership of the replacement to the stack.
+        self.dropCardOf(id);
+        self.cards.insertAssumeCapacity(0, card);
+        while (self.cards.items.len > max_cards) {
+            var c = self.cards.pop().?;
+            c.deinit(self.gpa);
+        }
+        self.press.cancel();
+        self.hover = null;
+        self.focus = null;
+        self.dirty = true;
+        self.fitWindow() catch |err| {
+            var failed = self.cards.orderedRemove(0);
+            failed.deinit(self.gpa);
+            return err;
+        };
+    }
+
+    fn loadCard(self: *Quick, root: []const u8, id: []const u8) !Card {
         var kept: keep.Kept = .{ .id = history.Id.fromSlice(id) orelse return error.BadId };
         if (root.len > kept.root_buf.len) return error.PathTooLong;
         @memcpy(kept.root_buf[0..root.len], root);
@@ -179,23 +211,14 @@ pub const Quick = struct {
         var thumb = try png.decode(self.gpa, thumb_data);
         errdefer thumb.deinit(self.gpa);
         const editable = (sys.fileSize(try history.entryPath(&pbuf, root, id, "doc")) catch null) != null;
-        // the same capture again (edited): replace it
-        self.dropCardOf(id);
         const now = sys.monoMs();
-        try self.cards.insert(self.gpa, 0, .{
+        return .{
             .kept = kept,
             .meta = meta,
             .editable = editable,
             .thumb = thumb,
             .deadline_ms = now + @as(i64, self.cfg.quick_access_seconds) * 1000,
-        });
-        while (self.cards.items.len > max_cards) {
-            var c = self.cards.pop().?;
-            c.deinit(self.gpa);
-        }
-        self.focus = null;
-        self.dirty = true;
-        try self.fitWindow();
+        };
     }
 
     fn dropCardOf(self: *Quick, id: []const u8) void {
@@ -213,8 +236,8 @@ pub const Quick = struct {
         c.deinit(self.gpa);
         self.hover = null;
         self.press.cancel();
-        if (self.focus) |fo| {
-            if (fo.card >= self.cards.items.len) self.focus = null;
+        if (self.focus) |*fo| {
+            if (fo.card == i) self.focus = null else if (fo.card > i) fo.card -= 1;
         }
         self.dirty = true;
         if (self.cards.items.len > 0) self.fitWindow() catch {};
@@ -229,7 +252,7 @@ pub const Quick = struct {
             try self.openWindow(sz);
         } else if (sz[0] != self.size[0] or sz[1] != self.size[1]) {
             if (self.layer) {
-                try self.win.setLayerPlacement(0, sz[0], sz[1], .{ 0, 0, edge, edge });
+                try self.win.setLayerPlacement(0, sz[0], sz[1], floatwin.cornerMargin(self.right(), edge));
             } else {
                 try self.win.resizeTo(0, sz[0], sz[1]);
             }
@@ -241,11 +264,7 @@ pub const Quick = struct {
     fn openWindow(self: *Quick, sz: [2]u32) !void {
         // keyboard only while the pointer is over it (see the
         // .pointer_motion event): typing stays in the person's app
-        self.layer = try floatwin.open(&self.win, .{
-            .size = sz,
-            .anchor = .{ .bottom = true, .left = true },
-            .margin = .{ 0, 0, edge, edge },
-        });
+        self.layer = try floatwin.open(&self.win, floatwin.bottomCorner(self.right(), sz, edge));
         self.opened = true;
     }
 
@@ -266,17 +285,17 @@ pub const Quick = struct {
         try self.win.setInputRegion(0, rects[0..k]);
     }
 
-    fn menus(self: *const Quick, buf: []bool) []bool {
+    fn looks(self: *const Quick, buf: []layout.Look) []layout.Look {
         const n = @min(buf.len, self.cards.items.len);
-        for (self.cards.items[0..n], 0..) |c, i| buf[i] = c.menu;
+        for (self.cards.items[0..n], 0..) |*c, i| buf[i] = .{ .menu = c.menu, .saved = c.saved() };
         return buf[0..n];
     }
 
     /// What is under a point in buffer coordinates.
     pub fn hitAt(self: *const Quick, bx: f64, by: f64) ?Hit {
         if (bx < 0 or by < 0) return null;
-        var mb: [max_cards]bool = undefined;
-        return layout.hitTest(scale.toLogical(bx, self.factor()), scale.toLogical(by, self.factor()), @intCast(self.size[1]), self.cards.items.len, self.menus(&mb), self.hint);
+        var lb: [max_cards]layout.Look = undefined;
+        return layout.hitTest(scale.toLogical(bx, self.factor()), scale.toLogical(by, self.factor()), @intCast(self.size[1]), self.cards.items.len, self.looks(&lb), self.hint);
     }
 
     /// The card actions and shortcuts apply to: focused, hovered, newest.

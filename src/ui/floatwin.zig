@@ -38,6 +38,24 @@ pub const Placement = struct {
     keyboard: Layer.Keyboard = .none,
 };
 
+/// A thumbnail in the bottom corner on the `right` (else the left),
+/// `edge` logical px from the screen's edges: anchored there as a layer
+/// surface, else titled "shotlet:quick:right" (or ":left") for the GNOME
+/// extension to put it there.
+pub fn bottomCorner(right: bool, size: [2]u32, edge: i32) Placement {
+    return .{
+        .title = if (right) "shotlet:quick:right" else "shotlet:quick:left",
+        .size = size,
+        .anchor = .{ .bottom = true, .right = right, .left = !right },
+        .margin = cornerMargin(right, edge),
+    };
+}
+
+/// The layer margin (top, right, bottom, left) of a bottom-corner window.
+pub fn cornerMargin(right: bool, edge: i32) [4]i32 {
+    return if (right) .{ 0, edge, edge, 0 } else .{ 0, 0, edge, edge };
+}
+
 /// Open `win` as a floating window; true when it became a layer surface
 /// (anchor, margin, layer and keyboard apply only then).
 pub fn open(win: *window.Window, p: Placement) !bool {
@@ -76,4 +94,15 @@ test "a placement defaults to a keyboard-less overlay" {
     try std.testing.expectEqual(Layer.Level.overlay, p.layer);
     try std.testing.expectEqual(Layer.Keyboard.none, p.keyboard);
     try std.testing.expectEqualStrings("shotlet:quick", p.title);
+}
+
+test "a thumbnail sticks to the bottom corner it is told, the extension too" {
+    const r = bottomCorner(true, .{ 10, 20 }, 8);
+    try std.testing.expect(r.anchor.bottom and r.anchor.right and !r.anchor.left);
+    try std.testing.expectEqual([4]i32{ 0, 8, 8, 0 }, r.margin);
+    try std.testing.expectEqualStrings("shotlet:quick:right", r.title);
+    const l = bottomCorner(false, .{ 10, 20 }, 8);
+    try std.testing.expect(l.anchor.bottom and l.anchor.left and !l.anchor.right);
+    try std.testing.expectEqual([4]i32{ 0, 0, 8, 8 }, l.margin);
+    try std.testing.expectEqualStrings("shotlet:quick:left", l.title);
 }

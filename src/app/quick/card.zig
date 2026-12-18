@@ -85,7 +85,7 @@ fn drawCard(self: *Quick, dst: fui.Surface, i: usize, r: Rect, now: i64) !void {
     var cv = Canvas.init(card, cw, ch);
     const hovered = if (self.hover) |h| h.card == i and h.control != .hint else false;
     const focused = if (self.focus) |fo| fo.card == i else false;
-    const dragged = self.dragging == i;
+    const dragged = c.dragged;
     // the controls fade in and out with the hover, the status the other way
     c.hov.to(if ((hovered or focused) and !dragged and !c.menu) 1 else 0, now);
     const shown = c.hov.at(now);
@@ -94,8 +94,8 @@ fn drawCard(self: *Quick, dst: fui.Surface, i: usize, r: Rect, now: i64) !void {
     } else {
         if (shown < 1) drawStatus(&cv, c, k, self.th);
         if (shown > 0) try drawControls(self, card, pic, cw, ch, i, .{ .hovered = hovered, .focused = focused }, shown);
+        c.notice.draw(&cv, .{ .x = 0, .y = 0, .w = r.w, .h = r.h }, now, k, self.th);
     }
-    c.notice.draw(&cv, .{ .x = 0, .y = 0, .w = r.w, .h = r.h }, now, k, self.th);
     var alpha = c.life.alpha(now);
     if (dragged) alpha = @min(alpha, 0.5);
     try fui.compositeFaded(self.gpa, dst, .{ .px = card, .w = cw, .h = ch }, .{ r.x, r.y }, card_radius * k, self.th.card_shadow, alpha, k);
@@ -106,8 +106,9 @@ fn drawCard(self: *Quick, dst: fui.Surface, i: usize, r: Rect, now: i64) !void {
 fn drawControls(self: *Quick, card: []u32, pic: []const u32, cw: u32, ch: u32, i: usize, on: struct { hovered: bool, focused: bool }, shown: f64) !void {
     const c = &self.cards.items[i];
     const k = self.factor();
-    const deco = try self.gpa.dupe(u32, pic);
-    defer self.gpa.free(deco);
+    // Only a transition needs two pictures and a full-card blend.
+    const deco = if (shown == 1) card else try self.gpa.dupe(u32, pic);
+    defer if (shown != 1) self.gpa.free(deco);
     var dv = Canvas.init(deco, cw, ch);
     dv.fillRect(0, 0, @intCast(cw), @intCast(ch), self.th.scrim(.veil));
     const fo: ?Control = if (on.focused) self.focus.?.control else null;
@@ -118,12 +119,15 @@ fn drawControls(self: *Quick, card: []u32, pic: []const u32, cw: u32, ch: u32, i
         const st: fui.State = .{ .hot = hv == ctl, .dim = ctl == .annotate and !c.editable, .focused = fo == ctl };
         fui.roundButton(&dv, ff(cr.x + round_r) * k, ff(cr.y + round_r) * k, round_r * k, icon, st, k, self.th);
     }
-    // the two pills along the bottom: the primary one in the accent
-    for ([_]Control{ .primary, .secondary }, layout.pill_actions) |ctl, a| {
+    // the pills along the bottom (Copy alone once saved): the primary
+    // one in the accent
+    for (layout.pillActions(c.saved()), 0..) |a, j| {
+        const ctl: Control = if (j == 0) .primary else .secondary;
         const look: fui.PillLook = if (ctl == .primary) .primary else .light;
-        fui.pillButton(&dv, scale.rect(layout.controlRect(ctl), k), a.label(), look, 13, .{ .hot = hv == ctl, .focused = fo == ctl }, k, self.th);
+        const r = layout.placedRect(ctl, c.saved()).?;
+        fui.pillButton(&dv, scale.rect(r, k), a.label(), look, 13, .{ .hot = hv == ctl, .focused = fo == ctl }, k, self.th);
     }
-    effects.mixRows(card, card, deco, @intFromFloat(@round(shown * 256)));
+    if (shown != 1) effects.mixRows(card, card, deco, @intFromFloat(@round(shown * 256)));
 }
 
 /// What happened to the capture, along the bottom: "Copied" or
@@ -133,7 +137,7 @@ fn drawStatus(cv: *Canvas, c: *const Card, k: f64, th: Theme) void {
     var buf: [300]u8 = undefined;
     var cut: [300]u8 = undefined;
     const label = if (saved.len == 0) "Copied" else blk: {
-        const name = saved[(std.mem.lastIndexOfScalar(u8, saved, '/') orelse return) + 1 ..];
+        const name = std.fs.path.basename(saved);
         break :blk std.fmt.bufPrint(&buf, "Saved \u{00B7} {s}", .{name}) catch "Saved";
     };
     // the pill may take the card's width but its margins
@@ -147,7 +151,7 @@ fn drawStatus(cv: *Canvas, c: *const Card, k: f64, th: Theme) void {
 /// The right-click menu over the card's picture (ui/cardmenu.zig).
 fn drawMenu(self: *const Quick, cv: *Canvas, c: *const Card, i: usize) void {
     var items: [layout.menu_items.len]cardmenu.Item = undefined;
-    for (layout.menu_items, &items) |item, *it| it.* = .{ .label = item.label, .dim = layout.menuDim(item.action, c.editable, c.meta.saved.len > 0) };
+    for (layout.menu_items, &items) |item, *it| it.* = .{ .label = item.label, .dim = layout.menuDim(item.action, c.editable, c.saved()) };
     const hot: ?usize = if (self.hover) |h| (if (h.card == i and h.control == .menu) h.item else null) else null;
     cardmenu.draw(cv, &items, hot, card_w, self.factor(), self.th);
 }

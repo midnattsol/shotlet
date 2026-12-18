@@ -38,6 +38,8 @@ pub const Hit = union(enum) {
     cycle_loupe,
     quick_minus,
     quick_plus,
+    /// the thumbnails' corner: bottom right, bottom left
+    cycle_quick_corner,
     toggle_history,
     hist_minus,
     hist_plus,
