@@ -26,7 +26,16 @@ pub const Latest = struct {
     /// for the whole frame
     crop: ?geom.Rect = null,
     stream_rect: geom.Rect = .{ .x = 0, .y = 0, .w = 1, .h = 1 },
-    frozen: bool = false,
+    frozen: std.atomic.Value(bool) = .init(false),
+
+    pub fn setFrozen(self: *Latest, value: bool) void {
+        self.frozen.store(value, .release);
+        self.arrived.signal();
+    }
+
+    pub fn isFrozen(self: *const Latest) bool {
+        return self.frozen.load(.acquire);
+    }
 
     pub fn deinit(self: *Latest) void {
         for (self.bufs) |b| self.gpa.free(b);
@@ -44,7 +53,7 @@ pub const Latest = struct {
     /// PipeWire callback: copy the area out of the mapped buffer.
     pub fn onVideo(ctx: *anyopaque, raw: *const media.Raw) void {
         const self: *Latest = @ptrCast(@alignCast(ctx));
-        if (@atomicLoad(bool, &self.frozen, .acquire)) return;
+        if (self.isFrozen()) return;
         const a = self.area(raw.width, raw.height) orelse return;
         if (self.width == 0) self.allocate(@intCast(a.w), @intCast(a.h)) catch return;
         self.mutex.lock();
@@ -55,6 +64,10 @@ pub const Latest = struct {
         self.mutex.unlock();
         copyArea(self.bufs[slot], self.width, self.height, raw, a);
         self.mutex.lock();
+        if (self.isFrozen()) {
+            self.mutex.unlock();
+            return;
+        }
         self.front = slot;
         if (self.count == 0) self.first_ns = raw.time_ns;
         self.count += 1;
@@ -145,4 +158,24 @@ test "smaller source clears stale pixels in reused video buffers" {
     const raw: media.Raw = .{ .base = @ptrCast(&src), .stride = 4, .width = 1, .height = 1, .format = .BGRx, .time_ns = 1 };
     copyArea(&dst, 2, 2, &raw, .ofSize(1, 1));
     try std.testing.expectEqualSlices(u32, &.{ 0xFF123456, 0xFF000000, 0xFF000000, 0xFF000000 }, &dst);
+}
+
+test "paused frames skip allocation and publication until resume" {
+    var l: Latest = .{ .gpa = std.testing.allocator };
+    defer l.deinit();
+    var pixel: u32 = 1;
+    const raw: media.Raw = .{ .base = @ptrCast(&pixel), .stride = 4, .width = 1, .height = 1, .format = .BGRx, .time_ns = 1 };
+    l.setFrozen(true);
+    Latest.onVideo(&l, &raw);
+    try std.testing.expectEqual(0, l.width);
+    l.setFrozen(false);
+    Latest.onVideo(&l, &raw);
+    l.setFrozen(true);
+    pixel = 2;
+    Latest.onVideo(&l, &raw);
+    try std.testing.expectEqual(1, l.received());
+    l.setFrozen(false);
+    Latest.onVideo(&l, &raw);
+    var seen: u64 = 1;
+    try std.testing.expectEqual(0xff000002, l.acquireNew(&seen).?[0]);
 }

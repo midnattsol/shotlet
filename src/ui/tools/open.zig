@@ -50,6 +50,7 @@ fn replaceDocument(ed: *Editor, img: png.Image) !void {
     ed.doc.deinit();
     ed.doc = doc_mod.Document.init(ed.alloc, p.width, p.height);
     ed.doc.sel = ed.doc.imageRect();
+    ed.tall_scroll = 0;
     try ed.replaceImage(p);
 }
 

@@ -78,10 +78,11 @@ pub fn apply(ed: *Editor) !void {
     const after = try st.adopt(ed.alloc, try ed.img.crop(ed.alloc, r));
     const mark = st.next_mark;
     st.next_mark += 1;
-    try st.entries.append(ed.alloc, .{ .mark = mark, .rect = r, .before = ed.img, .after = after });
+    try st.entries.append(ed.alloc, .{ .mark = mark, .rect = r, .before = ed.img, .before_scroll = ed.tall_scroll, .after = after });
     try ed.doc.checkpointMarked(mark);
     crop.moveShapes(ed.doc.shapes.items, r);
     ed.doc.sel = .ofSize(after.width, after.height);
+    ed.tall_scroll = 0;
     try ed.replaceImage(after);
     log.info("crop: {d}x{d} at {d},{d}", .{ r.w, r.h, r.x, r.y });
 }
@@ -94,6 +95,7 @@ pub fn afterHistory(ed: *Editor, undone: bool) !void {
     const e = ed.tools.crops.find(mark) orelse return;
     const img = if (undone) e.before else e.after;
     ed.doc.sel = if (undone) e.rect else .ofSize(img.width, img.height);
+    ed.tall_scroll = if (undone) e.before_scroll else 0;
     try ed.replaceImage(img);
 }
 

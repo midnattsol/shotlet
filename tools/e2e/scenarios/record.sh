@@ -60,6 +60,8 @@ scenario_rec_shell() {
     rec_sound
     rec_others
     rec_busy
+    record_moving thin "250,200,1,120" 2 --no-control
+    check "single-column MP4 extends to two pixels" eq "$(probe "$(saved_file)" stream=width,height)" "2,120"
 }
 
 # the recording's thumbnail and its Copy (FILE: the recording)
@@ -202,9 +204,11 @@ scenario_rec_gif() {
     run_shotlet pause record --region "300,200,400,240" --no-countdown --gif
     wait_log 15 "record: recording"
     sleep 1
-    "$BIN" record --pause >/dev/null 2>&1
+    "$BIN" record --pause >"$OUT/pause.reply" 2>&1
+    check "pause reports paused" grep -q "ok paused " "$OUT/pause.reply"
     sleep 2
-    "$BIN" record --resume >/dev/null 2>&1
+    "$BIN" record --resume >"$OUT/resume.reply" 2>&1
+    check "resume reports recording" grep -q "ok recording " "$OUT/resume.reply"
     sleep 1
     "$BIN" record --stop >/dev/null 2>&1
     wait_exit 20

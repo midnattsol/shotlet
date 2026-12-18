@@ -22,6 +22,7 @@ scenario_tools() {
     tools_ruler
     tools_spotlight
     tools_crop
+    tools_crop_scrolled
     tools_edit_pin
     tools_loupe_trail
     tools_loupe_keys
@@ -108,6 +109,24 @@ tools_crop() {
     sleep 0.3
     keys enter
     check "  ... and undo brings the whole picture back" clip_is uncrop 1600x900
+}
+
+# The selected first row is already 1600 pixels into the source. Applying
+# that offset twice would put the orange band above the visible area.
+tools_crop_scrolled() {
+    local script phase
+    drv mkpng "$OUT/tall.png" 1200 6000 "$PIC_BG" 0,1600,1200,2400,"$ORANGE" ||
+        { fail "tall crop fixture"; return; }
+    script="move 880,340;scroll 300;sel 200,24,1200,2400;key c;key enter;dump $OUT/applied.png"
+    script+=";key ctrl+z;dump $OUT/undone.png;key ctrl+shift+z;dump $OUT/redone.png;quit"
+    SHOT_LOG=$OUT/tall-crop.log
+    SHOTLET_EDITOR_SCRIPT="$script" "$BIN" shot --from "$OUT/tall.png" >"$SHOT_LOG" 2>&1 &
+    SHOT_PID=$!
+    wait_exit 15 || { fail "tall crop timed out"; stop_shotlet; return; }
+    check "crop starts at the scrolled row" grep -q 'crop: 1200x2400 at 0,1600' "$SHOT_LOG"
+    for phase in applied undone redone; do
+        check "crop $phase keeps the band in view" pixel_near "$OUT/$phase.png" 620 500 "$ORANGE"
+    done
 }
 
 # --- shotlet edit FILE; shotlet pin: the clipboard's image, and none

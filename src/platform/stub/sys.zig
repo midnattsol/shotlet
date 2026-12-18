@@ -83,6 +83,14 @@ pub fn read(fd: fd_t, buf: []u8) Error!usize {
     _ = .{ fd, buf };
     return error.SyscallFailed;
 }
+pub fn setNonblocking(fd: fd_t) Error!void {
+    _ = fd;
+    return error.SyscallFailed;
+}
+pub fn write(fd: fd_t, buf: []const u8) Error!usize {
+    _ = .{ fd, buf };
+    return error.SyscallFailed;
+}
 pub fn writeAll(fd: fd_t, buf: []const u8) Error!void {
     _ = .{ fd, buf };
     return error.SyscallFailed;

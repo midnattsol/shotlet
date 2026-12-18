@@ -28,6 +28,8 @@ pub const Options = struct {
     audio_rate: u32 = 48000,
     /// a VA-API render node, e.g. /dev/dri/renderD128
     vaapi: ?[:0]const u8 = null,
+    stopping: ?*const std.atomic.Value(bool) = null,
+    abort: ?*const std.atomic.Value(bool) = null,
 };
 
 pub const Proc = struct {
@@ -53,7 +55,10 @@ pub const Proc = struct {
         // Fall back to synchronous writes on small inputs or low memory.
         const previous: []u8 = if (frame.len >= 2_700_000) gpa.alloc(u8, frame.len) catch &.{} else &.{};
         errdefer gpa.free(previous);
-        const child = try proc.spawn(argv, envp, .{ .stdin = true, .stdin_capacity = 1024 * 1024, .fd3 = opts.audio, .stderr = true });
+        var child = try proc.spawn(argv, envp, .{ .stdin = true, .stdin_capacity = 1024 * 1024, .fd3 = opts.audio, .stderr = true });
+        errdefer child.kill();
+        try sys.setNonblocking(child.stdin.?);
+        if (child.fd3) |fd| try sys.setNonblocking(fd);
         return .{ .gpa = gpa, .child = child, .opts = opts, .frame = frame, .previous = previous };
     }
 
@@ -86,7 +91,7 @@ pub const Proc = struct {
 
     fn send(self: *Proc, fresh: bool) !void {
         if (self.previous.len == 0) {
-            try sys.writeAllBlocking(self.child.stdin orelse return error.Closed, self.frame);
+            try self.writeInput(self.child.stdin orelse return error.Closed, self.frame);
         } else {
             self.writer.join();
             if (self.write_error) |err| return err;
@@ -97,7 +102,7 @@ pub const Proc = struct {
     }
 
     fn writeFrame(self: *Proc) void {
-        sys.writeAllBlocking(self.child.stdin.?, self.previous) catch |err| {
+        self.writeInput(self.child.stdin.?, self.previous) catch |err| {
             self.write_error = err;
         };
     }
@@ -105,15 +110,48 @@ pub const Proc = struct {
     /// Interleaved stereo samples (any thread but the video one).
     pub fn addAudio(self: *Proc, samples: []const i16) !void {
         const fd = self.child.fd3 orelse return;
-        try sys.writeAllBlocking(fd, std.mem.sliceAsBytes(samples));
+        try self.writeInput(fd, std.mem.sliceAsBytes(samples));
+    }
+
+    // Either input can fill while ffmpeg waits for the other. Bound
+    // inactivity, not frame size, and make discard interrupt both writers.
+    fn writeInput(self: *const Proc, fd: sys.fd_t, data: []const u8) !void {
+        var rest = data;
+        var blocked: ?i64 = null;
+        while (rest.len != 0) {
+            if (self.opts.abort) |flag| if (flag.load(.acquire)) return error.Cancelled;
+            const n = sys.write(fd, rest) catch |err| switch (err) {
+                error.WouldBlock => {
+                    const now = sys.monoMs();
+                    if (blocked == null) blocked = now;
+                    const stopping = if (self.opts.stopping) |flag| flag.load(.acquire) else false;
+                    const limit: i64 = if (stopping) 2000 else 15000;
+                    if (now - blocked.? >= limit) return error.Timeout;
+                    var fds = [_]sys.pollfd{.{ .fd = fd, .events = sys.POLL.OUT, .revents = 0 }};
+                    _ = try sys.poll(&fds, 50);
+                    continue;
+                },
+                else => return err,
+            };
+            if (n == 0) return error.Closed;
+            blocked = null;
+            rest = rest[n..];
+        }
     }
 
     /// Close the inputs and wait for ffmpeg to write the file.
     pub fn finish(self: *Proc) !void {
         self.writer.deinit();
+        if (self.write_error) |err| {
+            self.abort();
+            return err;
+        }
         defer self.release();
-        try check("recording", self.child.wait(120_000));
-        if (self.write_error) |err| return err;
+        // Faststart may move the entire file. Allow longer recordings
+        // extra time for that pass, up to the original two minutes.
+        const recorded_seconds = self.frames / self.opts.fps;
+        const extra_ms: i64 = @intCast(@min(recorded_seconds, 1100) * 100);
+        try check("recording", self.child.wait(10_000 + extra_ms));
     }
 
     pub fn interrupt(self: *Proc) void {
@@ -448,4 +486,22 @@ test "the asynchronous writer preserves order across repeated and fresh frames" 
     const dark = [_]u8{ 16, 16, 16, 16, 128, 128 };
     const light = [_]u8{ 235, 235, 235, 235, 128, 128 };
     try std.testing.expectEqualSlices(u8, &(dark ++ light ++ light ++ dark), bytes);
+}
+
+test "discard interrupts a full pipe even if a reader keeps it open" {
+    const fds = try sys.pipe();
+    defer sys.close(fds[0]);
+    defer sys.close(fds[1]);
+    try sys.setNonblocking(fds[1]);
+    const data: [4096]u8 = @splat(0);
+    while (sys.write(fds[1], &data)) |_| {} else |err| try std.testing.expect(err == error.WouldBlock);
+    var cancel = std.atomic.Value(bool).init(false);
+    var frame: [6]u8 = @splat(0);
+    var p: Proc = .{ .gpa = std.testing.allocator, .child = .{ .pid = 0, .stdin = fds[1] }, .opts = .{ .width = 2, .height = 2, .fps = 60, .abort = &cancel }, .frame = &frame, .previous = &frame };
+    defer p.writer.deinit();
+    const t = try std.Thread.spawn(.{}, Proc.writeFrame, .{&p});
+    sys.sleepMs(60);
+    cancel.store(true, .release);
+    t.join();
+    try std.testing.expect(p.write_error != null and p.write_error.? == error.Cancelled);
 }

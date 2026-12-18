@@ -119,17 +119,19 @@ fn loop(rec: *session.Recording, bus: *desktop.Bus, server: *ctlsock.Server, ctl
 fn pollCommands(rec: *session.Recording, server: *ctlsock.Server) ?Outcome {
     var conn: sys.fd_t = -1;
     const cmd = server.poll(&conn) orelse return null;
+    switch (cmd) {
+        .pause => rec.engine.pause(),
+        .resume_ => rec.engine.unpause(),
+        .stop, .discard, .status => {},
+    }
     var buf: [64]u8 = undefined;
     const status = std.fmt.bufPrint(&buf, "ok {s} {d}", .{ if (rec.engine.paused()) "paused" else "recording", rec.engine.elapsedMs() }) catch "ok";
     ctlsock.Server.reply(conn, status);
-    switch (cmd) {
-        .stop => return .stop,
-        .discard => return .discard,
-        .pause => rec.engine.pause(),
-        .resume_ => rec.engine.unpause(),
-        .status => {},
-    }
-    return null;
+    return switch (cmd) {
+        .stop => .stop,
+        .discard => .discard,
+        else => null,
+    };
 }
 
 /// The GNOME top bar's stop button and the record shortcut.

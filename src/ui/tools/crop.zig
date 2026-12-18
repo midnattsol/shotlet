@@ -85,6 +85,7 @@ pub const Store = struct {
         /// the crop rectangle, in `before`'s pixels
         rect: Rect,
         before: *const png.Image,
+        before_scroll: i32 = 0,
         after: *const png.Image,
     };
 

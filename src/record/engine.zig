@@ -69,6 +69,7 @@ pub const Engine = struct {
     stopping: std.atomic.Value(bool) = .init(false),
     abort: std.atomic.Value(bool) = .init(false),
     video_thread: ?std.Thread = null,
+    audio_error: ?anyerror = null,
     audio_thread: ?std.Thread = null,
     sink: ?sink_mod.Sink = null,
     sink_ready: std.atomic.Value(bool) = .init(false),
@@ -142,12 +143,14 @@ pub const Engine = struct {
         self.clock_mutex.lock();
         defer self.clock_mutex.unlock();
         self.tl.pause(monoNs());
+        if (self.tl.paused()) self.latest.setFrozen(true);
     }
 
     pub fn unpause(self: *Engine) void {
         self.clock_mutex.lock();
         defer self.clock_mutex.unlock();
         self.tl.unpause(monoNs());
+        self.latest.setFrozen(false);
     }
 
     pub fn paused(self: *Engine) bool {
@@ -187,7 +190,7 @@ pub const Engine = struct {
         self.end_ns = self.tl.media(monoNs());
         self.clock_mutex.unlock();
         self.stopping.store(true, .release);
-        self.latest.arrived.signal();
+        self.latest.setFrozen(true);
         if (self.video_thread) |t| t.join();
         self.video_thread = null;
         if (self.err) |e| return e;
@@ -214,7 +217,7 @@ pub const Engine = struct {
 
     fn videoMain(self: *Engine) void {
         self.videoLoop() catch |err| {
-            log.warn("stopped: {t}", .{err});
+            if (!self.abort.load(.acquire)) log.warn("stopped: {t}", .{err});
             self.err = err;
             self.has_err.store(true, .release);
             self.abortSink();
@@ -260,7 +263,10 @@ pub const Engine = struct {
         };
         self.out_w = out[0];
         self.out_h = out[1];
-        const scaled: []u32 = if (self.opts.format == .gif and out[0] != sw) try self.gpa.alloc(u32, @as(usize, out[0]) * out[1]) else &.{};
+        // A one-pixel side must be extended to two for 4:2:0. Never
+        // give the encoder a plane wider or taller than its backing data.
+        const needs_scale = if (self.opts.format == .gif) out[0] != sw else sw < 2 or sh < 2;
+        const scaled: []u32 = if (needs_scale) try self.gpa.alloc(u32, @as(usize, out[0]) * out[1]) else &.{};
         defer self.gpa.free(scaled);
         self.sink = try sink_mod.Sink.open(self.gpa, self.envp, self.path, .{
             .format = self.opts.format,
@@ -270,7 +276,10 @@ pub const Engine = struct {
             .quality = self.opts.quality,
             .audio = self.hasAudio(),
             .dither = self.opts.dither,
-            .vaapi = self.opts.vaapi,
+            // Some hardware encoders require at least two macroblocks.
+            .vaapi = if (out[0] < 32 or out[1] < 32) null else self.opts.vaapi,
+            .stopping = &self.stopping,
+            .abort = &self.abort,
         });
         self.sink_ready.store(true, .release);
         log.info("{d}x{d} at {d} fps, {s}", .{ out[0], out[1], self.opts.fps, self.sink.?.backend.label() });
@@ -282,6 +291,7 @@ pub const Engine = struct {
         }
         if (self.audio_thread) |t| t.join();
         self.audio_thread = null;
+        if (self.audio_error) |err| return err;
         try self.sink.?.finish(self.frames);
     }
 
@@ -292,7 +302,12 @@ pub const Engine = struct {
         var px: []const u32 = &.{};
         var last_idx: u64 = 0;
         while (true) {
+            const seq = self.latest.arrived.current();
             const stopping = self.stopping.load(.acquire);
+            if (!stopping and self.latest.isFrozen()) {
+                _ = self.latest.arrived.waitPast(seq, 1000);
+                continue;
+            }
             const now_media = if (stopping) (self.end_ns orelse self.media()) else self.media();
             if (stopping and self.abort.load(.acquire)) return;
             var due = pacer.due(now_media);
@@ -346,7 +361,10 @@ pub const Engine = struct {
         if (self.first.len == 0) self.first = try self.gpa.dupe(u32, px);
         self.strip.offer(idx, px, sw, sw, sh);
         if (scaled.len > 0) {
-            yuv.downscale(px, sw, sw, sh, scaled, self.out_w, self.out_h);
+            if (self.opts.format == .mp4)
+                region.padThin(px, sw, sh, scaled)
+            else
+                yuv.downscale(px, sw, sw, sh, scaled, self.out_w, self.out_h);
             return self.sink.?.video(scaled, self.out_w, idx);
         }
         try self.sink.?.video(px, sw, idx);
@@ -355,16 +373,22 @@ pub const Engine = struct {
     // --- the sound thread
 
     fn audioMain(self: *Engine) void {
-        const buf = self.gpa.alloc(i16, audio.rate * audio.channels / 2) catch return;
+        self.audioLoop() catch |err| {
+            self.audio_error = err;
+        };
+    }
+
+    fn audioLoop(self: *Engine) !void {
+        const buf = try self.gpa.alloc(i16, audio.rate * audio.channels / 2);
         defer self.gpa.free(buf);
         while (!self.stopping.load(.acquire) and !self.abort.load(.acquire)) {
-            self.flushAudio(buf, self.media()) catch return;
+            try self.flushAudio(buf, self.media());
             sys.sleepMs(20);
         }
         if (self.abort.load(.acquire)) return;
         const end = self.end_ns orelse self.media();
         self.mixer.finishAt(end);
-        self.flushAudio(buf, end) catch {};
+        try self.flushAudio(buf, end);
     }
 
     fn flushAudio(self: *Engine, buf: []i16, at: i64) !void {

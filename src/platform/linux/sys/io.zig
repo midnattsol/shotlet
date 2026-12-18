@@ -19,6 +19,12 @@ pub fn read(fd: fd_t, buf: []u8) !usize {
     return retryIntr(linux.read, .{ fd, buf.ptr, buf.len });
 }
 
+pub fn setNonblocking(fd: fd_t) !void {
+    const flags = try check(linux.fcntl(fd, linux.F.GETFL, 0));
+    const mask: u32 = @bitCast(linux.O{ .NONBLOCK = true });
+    _ = try check(linux.fcntl(fd, linux.F.SETFL, flags | mask));
+}
+
 pub fn write(fd: fd_t, buf: []const u8) !usize {
     return retryIntr(linux.write, .{ fd, buf.ptr, buf.len });
 }

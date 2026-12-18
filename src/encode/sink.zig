@@ -29,6 +29,8 @@ pub const Config = struct {
     dither: quantize.Dither = .ordered,
     /// VA-API render node from ffmpeg_proc.probeVaapi, if any
     vaapi: ?[:0]const u8 = null,
+    stopping: ?*const std.atomic.Value(bool) = null,
+    abort: ?*const std.atomic.Value(bool) = null,
 };
 
 pub const Backend = enum {
@@ -60,7 +62,7 @@ pub const Sink = struct {
     pub fn open(gpa: std.mem.Allocator, envp: proc.Envp, path: [:0]const u8, cfg: Config) !Sink {
         if (cfg.format == .gif) return openGif(gpa, path, cfg);
         const want = forced();
-        const ff_opts: ffmpeg.Options = .{ .width = cfg.width, .height = cfg.height, .fps = cfg.fps, .quality = cfg.quality, .audio = cfg.audio };
+        const ff_opts: ffmpeg.Options = .{ .width = cfg.width, .height = cfg.height, .fps = cfg.fps, .quality = cfg.quality, .audio = cfg.audio, .stopping = cfg.stopping, .abort = cfg.abort };
         if (cfg.vaapi != null and want != .libav and want != .ffmpeg) {
             var o = ff_opts;
             o.vaapi = cfg.vaapi;

@@ -28,6 +28,7 @@ pub const pollfd = io.pollfd;
 pub const POLL = io.POLL;
 pub const MFD_CLOEXEC = io.MFD_CLOEXEC;
 pub const read = io.read;
+pub const setNonblocking = io.setNonblocking;
 pub const write = io.write;
 pub const writeAll = io.writeAll;
 pub const writeAllBlocking = io.writeAllBlocking;
