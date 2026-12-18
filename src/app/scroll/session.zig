@@ -93,11 +93,6 @@ pub const Session = struct {
         return !self.realign and self.opener.auto and if (self.src) |*s| s.scrolls() else false;
     }
 
-    fn rowOf(ctx: *const anyopaque, y: u32) []const u32 {
-        const st: *const stitch.Stitcher = @ptrCast(@alignCast(ctx));
-        return st.row(y);
-    }
-
     fn total(self: *const Session) u32 {
         return if (self.st) |*s| s.totalHeight() else 0;
     }
@@ -140,7 +135,7 @@ pub const Session = struct {
         if (!self.preview_due) return;
         self.preview_due = false;
         const st = &self.st.?;
-        if (hud_mod.Preview.make(self.c.gpa, self.hud.previewRect(), .{ .ctx = st, .width = st.outWidth(), .height = st.totalHeight(), .row = rowOf })) |p| self.hud.setPreview(p);
+        self.hud.updatePage(st);
     }
 
     /// The control for up to `ms`: drawn, its input read (an action is

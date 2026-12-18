@@ -30,6 +30,10 @@ Each release includes SHA256SUMS for the installers and archives.
 | Windows x64 (preview) | Run Setup and open Shotlet in Start to show the tray icon | Uninstall Shotlet from Installed apps |
 | macOS Intel or Apple Silicon (preview) | Open the DMG, drag Shotlet to Applications and launch it for the menu bar | Quit Shotlet and move the app to Trash |
 
+Windows Setup and the first macOS launch offer an optional
+[Print Screen shortcut](docs/PLATFORM.md#print-screen). For long pages,
+choose **Scrolling capture** from the menu and select the area to preview.
+
 The Windows installer has no publisher signature. The macOS application has
 an ad hoc signature and is not notarized. The OS may block these preview
 builds. Recording MP4 requires FFmpeg. For audio, permissions and device

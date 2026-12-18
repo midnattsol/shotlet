@@ -80,12 +80,17 @@ pub const Window = struct {
         const class: Class = .{ .instance = instance, .icon = LoadIconW(instance, 1), .cursor = LoadCursorW(null, 32512) };
         if (RegisterClassW(&class) == 0) return error.RegisterWindow;
         defer _ = UnregisterClassW(class.name, instance);
-        const style = 0x10ca0000; // visible, caption, system menu, minimize
+        const overlay = @hasField(@TypeOf(ed.*), "overlay");
+        const style = if (overlay) 0x90000000 else 0x10ca0000; // visible, caption, system menu, minimize
         var bounds: Rect = .{ .left = 0, .top = 0, .right = @intCast(ed.w), .bottom = @intCast(ed.h) };
         if (AdjustWindowRect(&bounds, style, 0) == 0) return error.WindowSize;
         const w = bounds.right - bounds.left;
         const h = bounds.bottom - bounds.top;
-        const hwnd = CreateWindowExW(if (ed.pinned) 8 else 0, class.name, wide("Shotlet"), style, @divTrunc(self.sw - w, 2), @divTrunc(self.sh - h, 2), w, h, null, null, instance, null) orelse return error.CreateWindow;
+        const x = if (overlay) ed.overlay.x else @divTrunc(self.sw - w, 2);
+        const y = if (overlay) ed.overlay.y else @divTrunc(self.sh - h, 2);
+        // Keep the document under the pointer active during scrolling.
+        const flags: u32 = if (overlay) 0x08000088 else if (ed.pinned) 8 else 0;
+        const hwnd = CreateWindowExW(flags, class.name, if (overlay) wide("Shotlet Scroll") else wide("Shotlet"), style, x, y, w, h, null, null, instance, null) orelse return error.CreateWindow;
         defer _ = DestroyWindow(hwnd);
         if (!ed.pinned and SetTimer(hwnd, 1, ed.tick(), null) == 0) return error.NoTimer;
         while (ed.result == .editing) {

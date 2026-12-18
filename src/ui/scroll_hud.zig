@@ -233,6 +233,13 @@ pub const Hud = struct {
         const x0 = self.sc(pad);
         const inner = w - 2 * x0;
         const b = &self.buttons_buf;
+        if (@import("../platform/api.zig").hosted and (self.phase == .running or self.phase == .warning)) {
+            const half = @divTrunc(inner - self.sc(button_gap), 2);
+            b[0] = .{ .r = .{ .x = x0, .y = y, .w = half, .h = bh }, .action = .cancel, .label = "Cancel", .primary = false };
+            b[1] = .{ .r = .{ .x = w - x0 - half, .y = y, .w = half, .h = bh }, .action = .finish, .label = "Finish", .primary = true };
+            self.buttons = b[0..2];
+            return;
+        }
         if (self.phase != .paused) {
             b[0] = .{ .r = .{ .x = x0, .y = y, .w = inner, .h = bh }, .action = .finish, .label = switch (self.phase) {
                 .failed => "Close",
@@ -257,6 +264,17 @@ pub const Hud = struct {
     pub fn previewRect(self: *const Hud) Rect {
         const x0 = self.sc(pad);
         return .{ .x = x0, .y = self.sc(preview_y), .w = @as(i32, @intCast(self.win.width)) - 2 * x0, .h = self.sc(preview_h) };
+    }
+
+    /// Scale the newest rows without materializing the full image.
+    pub fn updatePage(self: *Hud, page: *const @import("../app/scroll/stitch.zig").Stitcher) void {
+        const rows = struct {
+            fn row(ctx: *const anyopaque, y: u32) []const u32 {
+                const st: *const @import("../app/scroll/stitch.zig").Stitcher = @ptrCast(@alignCast(ctx));
+                return st.row(y);
+            }
+        };
+        if (Preview.make(self.win.alloc, self.previewRect(), .{ .ctx = page, .width = page.outWidth(), .height = page.totalHeight(), .row = rows.row })) |p| self.setPreview(p);
     }
 
     /// Show `p` from now on (the control owns it).
@@ -288,7 +306,7 @@ pub const Hud = struct {
         }
     }
 
-    fn handle(self: *Hud, ev: window.InputEvent) ?Action {
+    pub fn handle(self: *Hud, ev: window.InputEvent) ?Action {
         switch (ev) {
             .close => return .cancel,
             // (not on frame_done: a frame only when something changed)

@@ -6,7 +6,7 @@ const spec = @import("../../cli/spec.zig");
 const Parsed = @import("../../cli/parse.zig").Parsed;
 const png = @import("../../gfx/png.zig");
 const Rect = @import("../../geom.zig").Rect;
-const stitch = @import("../../app/scroll/stitch.zig");
+const scrolling = @import("scroll.zig");
 const gif = @import("../../encode/gif.zig");
 const Pacer = @import("../../record/timeline.zig").Pacer;
 const native = @import("../api/capture.zig").native;
@@ -47,9 +47,10 @@ pub const scroll: spec.Command = .{
     .id = .scroll,
     .group = .capture,
     .name = "scroll",
-    .summary = "Scroll down manually to stitch overlapping views into a tall PNG",
-    .usage = &.{"scroll [--auto] [--select | --region X,Y,W,H] [--seconds N] [--fps N] [--edit] [--out FILE]"},
+    .summary = "Stitch overlapping views into a tall PNG with a live preview for selected regions",
+    .usage = &.{"scroll [--preview] [--auto] [--select | --region X,Y,W,H] [--seconds N] [--fps N] [--edit] [--out FILE]"},
     .options = &(common ++ [_]spec.Option{
+        .{ .long = "preview", .help = "Show the live stitched image and Finish/Cancel controls" },
         .{ .long = "auto", .help = "Scroll the window under the pointer until the page stops moving" },
         @import("history.zig").option,
         @import("history.zig").editable,
@@ -75,10 +76,13 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, p: Parsed, file: ?std.Io.File) !?
     if (p.id() == .record and @import("mp4.zig").hasAudio(p) and std.mem.eql(u8, try extension(p), "gif")) return error.AudioRequiresMp4;
     if ((p.flag("full") and p.flag("region")) or (p.flag("select") and (p.flag("region") or p.flag("full")))) return error.ConflictingRegions;
     if (native == void) return error.NoDisplayBackend;
-    const region: ?Rect = if (p.flag("select")) try @import("../api/capture.zig").selectRegion(gpa, io) else if (p.rect("region")) |a| .{ .x = a[0], .y = a[1], .w = a[2], .h = a[3] } else null;
-    if (p.flag("select")) try io.sleep(.fromMilliseconds(180), .awake);
+    const preview = p.id() == .scroll and (p.flag("preview") or p.flag("select"));
+    const choose = p.flag("select") or (preview and !p.flag("region"));
+    const region: ?Rect = if (choose) try @import("../api/capture.zig").selectRegion(gpa, io, preview) else if (p.rect("region")) |a| .{ .x = a[0], .y = a[1], .w = a[2], .h = a[3] } else null;
+    if (choose) try io.sleep(.fromMilliseconds(180), .awake);
     var src = try native.Frames.init(gpa, region);
     defer src.deinit();
+    if (preview) return try scrolling.run(gpa, &src, p.flag("auto"), p.int(u32, "fps") orelse 16, p.int(i64, "seconds"));
     return sample(gpa, io, p, file, &src, true);
 }
 pub fn sample(gpa: std.mem.Allocator, io: std.Io, p: Parsed, file: ?std.Io.File, src: anytype, live: bool) !?png.Image {
@@ -93,55 +97,40 @@ pub fn sample(gpa: std.mem.Allocator, io: std.Io, p: Parsed, file: ?std.Io.File,
         try @import("mp4.zig").record(io, file orelse return error.NoOutput, src, pace.fps, &clock, p);
         return null;
     }
+    if (p.id() == .scroll) {
+        var track = try scrolling.Track.init(gpa, src, p.flag("auto"), 0);
+        defer track.page.deinit();
+        clock.start();
+        pace.next = 1;
+        while (true) {
+            const t = try clock.wait(pace.nextAt());
+            if (t >= clock.end) break;
+            pace.next += pace.due(t);
+            switch (try track.step(src, @divFloor(t, std.time.ns_per_ms))) {
+                .end, .full => break,
+                .waiting => return error.PointerOutsideRegion,
+                .manual => return error.AutoScrollUnsupported,
+                .modifiers => return error.ReleaseModifiers,
+                else => {},
+            }
+        }
+        if (track.misses != 0) return error.NoScrollOverlap;
+        return try track.result();
+    }
     const first = try src.next();
     clock.start();
-    var enc: ?gif.Encoder = null;
-    defer if (enc) |*e| e.deinit();
-    var page: ?stitch.Stitcher = null;
-    defer if (page) |*s| s.deinit();
-    if (p.id() == .record) {
-        enc = try gif.Encoder.init(gpa, w, h, .{ .dither = prefs.record.dither }, file orelse return error.NoOutput);
-        try enc.?.addFrame(first, w, 0);
-    } else {
-        page = try stitch.Stitcher.init(gpa, .{ .pixels = first, .width = w, .height = h }, @min(png.max_side, png.max_pixels / w));
-    }
-    const auto = p.id() == .scroll and p.flag("auto");
-    var wheel_at: i64 = 0;
-    var still: u8 = 0;
-    var missed = false;
+    var enc = try gif.Encoder.init(gpa, w, h, .{ .dither = prefs.record.dither }, file orelse return error.NoOutput);
+    defer enc.deinit();
+    try enc.addFrame(first, w, 0);
     pace.next = 1;
     while (true) {
-        const now = clock.timeline.media(sys.monoNs());
-        if (auto and now >= wheel_at and now < duration) {
-            if (still >= 4) break;
-            if (comptime @hasDecl(@TypeOf(src.*), "scroll")) try src.scroll() else return error.AutoScrollUnsupported;
-            wheel_at = now + 250 * std.time.ns_per_ms;
-            still += 1;
-        }
-        const at = @min(duration, pace.nextAt());
-        const t = try clock.wait(at);
+        const t = try clock.wait(pace.nextAt());
         if (t >= clock.end) break;
         const due = pace.due(t);
         if (due == 0) continue;
         pace.next += due;
-        const pixels = try src.next();
-        if (enc) |*e| {
-            try e.addFrame(pixels, w, @divFloor(t, std.time.ns_per_ms));
-        } else switch (try page.?.push(.{ .pixels = pixels, .width = w, .height = h })) {
-            .full => break,
-            .no_overlap => missed = true,
-            .appended => {
-                missed = false;
-                still = 0;
-            },
-            .unchanged => {},
-        }
+        try enc.addFrame(try src.next(), w, @divFloor(t, std.time.ns_per_ms));
     }
-    if (enc) |*e| {
-        try e.finish(@divFloor(clock.end, std.time.ns_per_ms));
-        return null;
-    }
-    if (missed) return error.NoScrollOverlap;
-    const out = try page.?.result();
-    return .{ .width = out.width, .height = out.height, .pixels = @constCast(out.pixels) };
+    try enc.finish(@divFloor(clock.end, std.time.ns_per_ms));
+    return null;
 }

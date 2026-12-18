@@ -36,3 +36,39 @@ $proc = Start-Process "$dir\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
 if ($proc.ExitCode -ne 0 -or (Test-Path $exe) -or (Test-Path $link) -or (Test-Path $key)) {
     throw 'Uninstall failed'
 }
+
+# Explicit opt-in, an upgrade, then restoration of the original setting.
+# This changes a disposable runner's desktop preferences only.
+if ($env:GITHUB_ACTIONS -eq 'true') {
+    $startup = Join-Path ([Environment]::GetFolderPath('Startup')) 'Shotlet.lnk'
+    $keyboard = 'HKCU:\Control Panel\Keyboard'
+    $snip = 'PrintScreenKeyForSnippingEnabled'
+    if (Test-Path $startup) { throw 'Unexpected startup shortcut' }
+    foreach ($initial in @(1, $null)) {
+        if ($null -eq $initial) {
+            Remove-ItemProperty $keyboard -Name $snip -ErrorAction SilentlyContinue
+        } else {
+            New-ItemProperty $keyboard -Name $snip -PropertyType DWord -Value $initial -Force | Out-Null
+        }
+        foreach ($choice in @('/PRINTSCREEN=0', '/PRINTSCREEN=1', '/PRINTSCREEN=1')) {
+            $proc = Start-Process $setup -ArgumentList "/S $choice" -Wait -PassThru
+            if ($proc.ExitCode -ne 0) { throw 'Shortcut setup failed' }
+            $current = (Get-ItemProperty $keyboard).$snip
+            if ($choice -eq '/PRINTSCREEN=0') {
+                if ((Test-Path $startup) -or $initial -ne $current) { throw 'Declining changed the shortcut' }
+            } else {
+                if ($null -eq $current -or $current -ne 0) { throw 'Snipping still enabled' }
+                foreach ($path in @($startup, $link)) {
+                    $item = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+                    if ($item.TargetPath -ne $exe -or $item.Arguments -ne 'daemon --print-screen') {
+                        throw "Incorrect shortcut $path"
+                    }
+                }
+            }
+        }
+        $proc = Start-Process "$dir\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+        if ($proc.ExitCode -ne 0 -or (Test-Path $startup) -or $initial -ne (Get-ItemProperty $keyboard).$snip) {
+            throw 'Uninstall did not restore Print Screen'
+        }
+    }
+}

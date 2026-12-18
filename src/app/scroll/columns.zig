@@ -251,3 +251,23 @@ test "the stitcher keeps the scrolling pane only, and carries on through it" {
         try testing.expectEqual(want, out.pixels[y * 120 + x] == 0xFFE0E0E0);
     };
 }
+
+test "repeated prefixes and suffixes aligned at the scroll offset remain in the export" {
+    const Stitcher = @import("stitch.zig").Stitcher;
+    const w = 160;
+    const h = 120;
+    var buf: [w * h]u32 = undefined;
+    for (0..h) |y| {
+        for (0..w) |x| {
+            buf[y * w + x] = if (x < 30 or x >= 100) (if (y % 10 < 6) 0xff000000 else 0xffffffff) else @intCast(0xff000000 + y * 321);
+        }
+    }
+    const frame = @import("stitch.zig").Frame{ .pixels = &buf, .width = w, .height = h };
+    var st = try Stitcher.init(testing.allocator, frame, 2000);
+    defer st.deinit();
+    for (0..h) |y| for (30..100) |x| {
+        buf[y * w + x] = @intCast(0xff000000 + (y + 30) * 321);
+    };
+    try testing.expectEqual(@as(u32, 30), (try st.push(frame)).appended);
+    try testing.expectEqual(@as(u32, w), st.outWidth());
+}

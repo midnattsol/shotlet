@@ -23,7 +23,7 @@ pub const Window = struct {
         const app = get(Id, objc.class("NSApplication"), "sharedApplication") orelse return error.NoApplication;
         _ = one(bool, app, "setActivationPolicy:", @as(isize, 0));
         get(void, app, "finishLaunching");
-        const screen = get(Id, objc.class("NSScreen"), "mainScreen") orelse return error.NoDisplay;
+        const screen = get(Id, get(Id, objc.class("NSScreen"), "screens"), "firstObject") orelse return error.NoDisplay;
         const frame = try objc.visibleFrame(screen);
         const k = std.math.clamp(get(f64, screen, "backingScaleFactor"), 1, 4);
         return .{ .pool = pool, .app = app, .scale120 = @intFromFloat(@round(k * 120)), .max_w = @intFromFloat(@max(0, frame.size.w - 24) * k), .max_h = @intFromFloat(@max(0, frame.size.h - 64) * k) };
@@ -38,7 +38,8 @@ pub const Window = struct {
         const size: objc.Size = .{ .w = @as(f64, @floatFromInt(ed.w)) / k, .h = @as(f64, @floatFromInt(ed.h)) / k };
         const frame: objc.Rect = .{ .origin = .{ .x = 0, .y = 0 }, .size = size };
         const create = objc.method(fn (Id, Id, objc.Rect, usize, usize, bool) callconv(.c) Id);
-        const win = create(objc.alloc("NSWindow"), objc.sel("initWithContentRect:styleMask:backing:defer:"), frame, 7, 2, false) orelse return error.CreateWindow;
+        const overlay = @hasField(@TypeOf(ed.*), "overlay");
+        const win = create(objc.alloc(if (overlay) "NSPanel" else "NSWindow"), objc.sel("initWithContentRect:styleMask:backing:defer:"), frame, if (overlay) 128 else 7, 2, false) orelse return error.CreateWindow;
         if (ed.pinned) one(void, win, "setLevel:", @as(isize, 3));
         one(void, win, "setReleasedWhenClosed:", false);
         defer get(void, win, "release");
@@ -58,9 +59,18 @@ pub const Window = struct {
         one(void, view, "setImage:", image);
         one(void, win, "setContentView:", view);
         @memcpy(data[0 .. ed.pixels.len * 4], std.mem.sliceAsBytes(ed.pixels));
-        get(void, win, "center");
-        one(void, win, "makeKeyAndOrderFront:", @as(Id, null));
-        one(void, self.app, "activateIgnoringOtherApps:", true);
+        if (overlay) {
+            one(void, win, "setHasShadow:", false);
+            one(void, win, "setHidesOnDeactivate:", false);
+            one(void, win, "setLevel:", @as(isize, 3));
+            one(void, win, "setFrameTopLeftPoint:", objc.Point{ .x = @as(f64, @floatFromInt(ed.overlay.x)) / k, .y = @as(f64, @floatFromInt(ed.screen_h - ed.overlay.y)) / k });
+            get(void, self.app, "deactivate");
+            get(void, win, "orderFrontRegardless");
+        } else {
+            get(void, win, "center");
+            one(void, win, "makeKeyAndOrderFront:", @as(Id, null));
+            one(void, self.app, "activateIgnoringOtherApps:", true);
+        }
         try self.events(win, view, ed, data);
     }
 

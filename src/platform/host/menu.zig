@@ -4,7 +4,7 @@ const std = @import("std");
 const sys = @import("sys.zig");
 const spec = @import("../../cli/spec.zig");
 const native = @import("../api/capture.zig").native;
-pub const command: spec.Command = .{ .id = .daemon, .group = .settings, .name = "daemon", .summary = "Show the tray menu and enable global capture shortcuts", .usage = &.{"daemon [--no-shortcuts]"}, .options = &.{.{ .long = "no-shortcuts", .help = "Only show the menu" }} };
+pub const command: spec.Command = .{ .id = .daemon, .group = .settings, .name = "daemon", .summary = "Show the tray menu and enable global capture shortcuts", .usage = &.{"daemon [--no-shortcuts | --print-screen]"}, .options = &.{ .{ .long = "print-screen", .help = "Use Print Screen for area captures (F13 and Command+Shift+4 on macOS)" }, .{ .long = "no-shortcuts", .help = "Only show the menu" } } };
 const Entry = struct { title: [:0]const u8, args: []const []const u8 = &.{} };
 pub const items = [_]Entry{
     .{ .title = "Select area", .args = &.{"area"} },
@@ -12,8 +12,8 @@ pub const items = [_]Entry{
     .{ .title = "Capture display", .args = &.{ "shot", "--edit" } },
     .{ .title = "Capture all displays", .args = &.{ "screens", "--edit" } },
     .{ .title = "Copy text", .args = &.{"text"} },
-    .{ .title = "Scrolling capture (10 s)", .args = &.{ "scroll", "--seconds", "10", "--edit" } },
-    .{ .title = "Scroll a region (10 s)", .args = &.{ "scroll", "--select", "--seconds", "10", "--edit" } },
+    .{ .title = "Scrolling capture", .args = &.{ "scroll", "--select", "--auto", "--edit" } },
+    .{ .title = "Scrolling capture (manual)", .args = &.{ "scroll", "--select", "--edit" } },
     .{ .title = "Record a region", .args = &.{ "record", "--select", "--seconds", "600" } },
     .{ .title = "Start recording", .args = &.{ "record", "--seconds", "600" } },
     .{ .title = "Pause recording", .args = &.{ "record", "--pause" } },
@@ -52,7 +52,8 @@ pub fn launch(args: []const []const u8) !void {
     const thread = try std.Thread.spawn(.{}, reap, .{child});
     thread.detach();
 }
-pub fn run(_: std.mem.Allocator, keys: bool) !void {
+pub fn run(keys: bool, print_screen: ?bool) !void {
     if (native == void) return error.NoDisplayBackend;
-    try native.tray.run(keys);
+    if (!keys and print_screen == true) return error.ConflictingOptions;
+    try native.tray.run(keys, print_screen);
 }

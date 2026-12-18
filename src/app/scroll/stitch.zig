@@ -267,6 +267,13 @@ pub const Stitcher = struct {
         if (self.bands == null) {
             try self.startBody(b);
             self.cols = cols;
+            // Repeated line prefixes can look stationary when scrolling by
+            // whole lines. Keep an edge if it also agrees at the measured
+            // offset. A genuinely static sidebar fails that comparison.
+            const keep = &self.cols.?.keep;
+            const body_h = self.height - b.top - b.bottom;
+            if (keep.x0 > 0 and verify(self.prevFrame(), f, .{ .x0 = 0, .x1 = keep.x0 }, b.top, body_h, d)) keep.x0 = 0;
+            if (keep.x1 < self.width and verify(self.prevFrame(), f, .{ .x0 = keep.x1, .x1 = hashWidth(self.width) }, b.top, body_h, d)) keep.x1 = self.width;
         }
         const room = self.max_height - self.totalHeight();
         const add = @min(d, room);

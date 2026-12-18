@@ -58,6 +58,9 @@ pub const Frames = struct {
         _ = DeleteDC(self.mem);
         _ = win.ReleaseDC(null, self.screen);
     }
+    pub fn displaySize(_: *Frames) [2]i32 {
+        return .{ win.GetSystemMetrics(0), win.GetSystemMetrics(1) };
+    }
     pub fn scroll(self: *Frames) !void {
         try @import("desktop.zig").scroll(self.area);
     }

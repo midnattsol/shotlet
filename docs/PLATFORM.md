@@ -61,6 +61,30 @@ the modifiers above. Use `--no-shortcuts` for the menu alone. Check
 `shotlet settings` for available preferences. For example, run
 `shotlet settings --set default_thickness=6` to change the stroke width.
 
+### Print Screen
+
+On Windows, Setup asks whether Print Screen should select an area with
+Shotlet. Accepting starts the tray app at sign-in and disables Windows
+screen snipping on that key for the current user. Quit Shotlet before
+reinstalling to change the choice. Uninstall restores the previous setting
+if it is still off. If registration fails, release the competing binding in
+Accessibility > Keyboard or in the app using it, then retry. Windows may
+need a sign-out and sign-in.
+
+On macOS, move Shotlet to Applications and open it. The first launch
+offers Command-Shift-4 and F13 (on external keyboards that send F13 for
+Print Screen) and login startup. Use **Screenshot shortcuts** in the menu
+bar to change your choice. If macOS owns the shortcut, release it under
+System Settings > Keyboard > Keyboard Shortcuts > Screenshots and reopen
+Shotlet. Shotlet does not modify Apple's shortcuts. Re-enable them there
+if you turn off Shotlet's binding. Login startup may require approval in
+System Settings > General > Login Items.
+
+The shortcuts are active while the tray or menu bar app runs. The CLI
+command `shotlet daemon --print-screen` requests them for one session.
+
+### Capture limits
+
 On Windows keep the selected window visible. Other windows covering it
 can appear in the capture. The two preview ports record and scroll on
 the primary display. Their menu and CLI provide recording controls.
@@ -100,13 +124,21 @@ For either scrolling or recording, use `--select` to choose a region in a
 frozen preview. Drag to select and release to start, or press Escape to
 cancel. The same actions are available from the desktop menu.
 
-For automatic scrolling, add `--auto` and keep the pointer inside the
-capture region. Release modifier keys first. Grant Accessibility access
-on macOS to send wheel events. The command stops after repeated unchanged
-views or at the time limit.
+Choose **Scrolling capture** from the menu for automatic scrolling, or
+**Scrolling capture (manual)** to use your own wheel or trackpad. Leave
+room beside the selection for the preview. It shows the stitched image
+and height. Choose Finish to edit the result or Cancel to discard it.
+If you see a warning about overlap, scroll back a little to reconnect
+the next frame. Continue switches to manual scrolling.
 
-Both commands start immediately and default to five seconds. Scrolling
-defaults to 12 samples per second. Recording uses the frame rate in
+Use `scroll --select --auto --edit` for the same flow from a terminal, or
+add `--preview` to a fixed `--region`. Keep the pointer inside the region
+and release modifier keys. Automatic scrolling on macOS needs Accessibility
+permission. Without it the preview switches to manual scrolling.
+
+The interactive preview has no default timeout. Add `--seconds` to set one.
+Timed scrolling without a preview and recording default to five seconds.
+Scrolling defaults to 16 samples per second with the panel and 12 without. Recording uses the frame rate in
 Settings. GIF uses the built-in encoder. MP4 requires FFmpeg with libx264
 on PATH. Use a second terminal or the menu to control a recording.
 

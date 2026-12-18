@@ -63,6 +63,9 @@ pub const Frames = struct {
         self.gpa.free(self.pixels);
         self.lib.close();
     }
+    pub fn displaySize(self: *Frames) [2]i32 {
+        return .{ @intCast(self.sw), @intCast(self.sh) };
+    }
     pub fn scroll(self: *Frames) !void {
         const Point = @import("objc.zig").Point;
         const allowed = self.lib.lookup(*const fn () callconv(.c) bool, "CGPreflightPostEventAccess") orelse return error.NoEventAPI;
@@ -76,6 +79,8 @@ pub const Frames = struct {
         const current = self.lib.lookup(*const fn (?H) callconv(.c) ?H, "CGEventCreate") orelse return error.NoEventAPI;
         const pointer = current(null) orelse return error.NoPointer;
         defer release(pointer);
+        const flags = self.lib.lookup(*const fn (H) callconv(.c) u64, "CGEventGetFlags") orelse return error.NoEventAPI;
+        if (flags(pointer) & 0x1e0000 != 0) return error.ReleaseModifiers;
         const point = position(pointer);
         const bounds = self.api.CGDisplayBounds(self.display);
         const x = (point.x - bounds.origin.x) * @as(f64, @floatFromInt(self.sw)) / bounds.size.w;

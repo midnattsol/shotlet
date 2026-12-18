@@ -23,7 +23,19 @@ VIAddVersionKey "LegalCopyright" "Shotlet contributors"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+!include "print-screen.nsh"
+
+!macro RequireClosed
+  retry:
+    FindWindow $0 "ShotletTray" "Shotlet tray"
+    StrCmp $0 0 closed
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Quit Shotlet from the notification area before continuing." /SD IDCANCEL IDRETRY retry
+    Abort
+  closed:
+!macroend
+
 Section "Shotlet"
+  !insertmacro RequireClosed
   SetShellVarContext current
   SetOutPath "$INSTDIR"
   File "..\..\zig-out\release\x86_64-windows\bin\shotlet.exe"
@@ -36,11 +48,13 @@ Section "Shotlet"
   WriteRegDWORD HKCU "${KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
   SetOutPath "$PICTURES"
-  CreateShortcut "$SMPROGRAMS\Shotlet.lnk" "$INSTDIR\shotlet.exe" "daemon" "$INSTDIR\shotlet.exe" 0
+  Call ConfigurePrintScreen
 SectionEnd
 
 Section "Uninstall"
+  !insertmacro RequireClosed
   SetShellVarContext current
+  !insertmacro RestorePrintScreen
   Delete "$SMPROGRAMS\Shotlet.lnk"
   Delete /REBOOTOK "$INSTDIR\shotlet.exe"
   Delete "$INSTDIR\LICENSE"

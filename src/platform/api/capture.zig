@@ -19,7 +19,7 @@ pub fn snapshot(gpa: std.mem.Allocator, io: std.Io, mode: Source) !png.Image {
 pub const Mode = enum { annotate, area, text, pin, region };
 
 /// Resolve the preview selection to original pixels before sampling.
-pub fn selectRegion(gpa: std.mem.Allocator, io: std.Io) !@import("../../geom.zig").Rect {
+pub fn selectRegion(gpa: std.mem.Allocator, io: std.Io, preview: bool) !@import("../../geom.zig").Rect {
     if (native == void) return error.NoDisplayBackend;
     var image = try snapshot(gpa, io, .primary);
     defer image.deinit(gpa);
@@ -27,6 +27,7 @@ pub fn selectRegion(gpa: std.mem.Allocator, io: std.Io) !@import("../../geom.zig
     defer win.deinit();
     var editor = try @import("../../ui/capture_editor.zig").Editor.init(gpa, &image, win.max_w, win.max_h, win.scale120, .region, null);
     defer editor.deinit();
+    editor.preview_space = preview;
     try win.show(&editor);
     if (editor.failure) |err| return err;
     if (editor.result != .save) return error.Cancelled;

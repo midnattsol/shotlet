@@ -29,6 +29,7 @@ const Page = struct {
 
 pub fn main(init: std.process.Init) !void {
     sys.io = init.io;
+    try checkScrollPreview();
     sys.executable_path = init.environ_map.get("PATH") orelse "";
     var img = png.Image{ .width = 640, .height = 400, .pixels = try gpa.alloc(u32, 640 * 400) };
     defer img.deinit(gpa);
@@ -90,4 +91,29 @@ pub fn main(init: std.process.Init) !void {
             if (!scroll or out.width != page.width or out.height <= page.height) return error.BadStitch;
         } else if (scroll) return error.MissingImage;
     }
+}
+
+fn checkScrollPreview() !void {
+    const scrolling = @import("platform/host/scroll.zig");
+    const Rect = @import("geom.zig").Rect;
+    for ([_]Rect{
+        .{ .x = 0, .y = 0, .w = 500, .h = 900 },
+        .{ .x = 780, .y = 0, .w = 500, .h = 900 },
+        .{ .x = 0, .y = 0, .w = 1280, .h = 400 },
+        .{ .x = 0, .y = 510, .w = 1280, .h = 390 },
+    }) |area| {
+        const pos = scrolling.place(area, 1280, 900, 180) orelse return error.MissingPanel;
+        if (Rect.intersect(area, pos.rect) != null or !std.meta.eql(pos.rect, pos.rect.clip(1280, 900).?)) return error.ContaminatedRegion;
+    }
+    if (scrolling.place(.ofSize(1280, 900), 1280, 900, 120) != null) return error.ContaminatedRegion;
+    var page = Page{ .automatic = true };
+    var track = try scrolling.Track.init(gpa, &page, true, 0);
+    defer track.page.deinit();
+    page.top = 40;
+    if (try track.step(&page, 100) != .added) return error.BadScroll;
+    page.top = 600;
+    for (0..5) |i| if (try track.step(&page, @intCast(500 + i * 300)) != .miss or page.top != 600) return error.ScrolledPastGap;
+    page.top = 70;
+    if (try track.step(&page, 2500) != .added or track.page.totalHeight() != 170) return error.BadRecovery;
+    for (0..170) |i| if (track.page.row(@intCast(i))[0] != (0xff000000 | ((@as(u32, @intCast(i)) *% 373333) & 0xffffff))) return error.BadRow;
 }

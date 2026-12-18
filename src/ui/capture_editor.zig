@@ -21,6 +21,7 @@ pub const Editor = struct {
     held: bool = false,
     pinned: bool = false,
     selecting: bool = false,
+    preview_space: bool = false,
     save_path: ?[]u8 = null,
     dialog_open: bool = false,
 
@@ -182,7 +183,16 @@ pub const Editor = struct {
         if (self.selecting and b != .left) return;
         self.held = down;
         self.event(.{ .pointer_button = .{ .x = @floatFromInt(p.x), .y = @floatFromInt(p.y), .button = b, .pressed = down } });
-        if (self.selecting and !down and self.result == .editing and self.core.doc.sel != null) self.result = .save;
+        if (self.selecting and !down and self.result == .editing) {
+            const r = self.core.doc.sel orelse return;
+            if (self.preview_space and (r.h < 8 or @import("../platform/host/scroll.zig").place(r, @intCast(self.image.width), @intCast(self.image.height), self.core.win.surfaces[0].scale120) == null)) {
+                self.core.doc.sel = null;
+                self.core.tools.toast.show(.problem, if (r.h < 8) "Select a taller area" else "Leave room beside the area for the preview", 3500);
+                self.core.needs_render = true;
+                return;
+            }
+            self.result = .save;
+        }
     }
     pub fn press(self: *Editor, p: Point) void {
         self.button(p, .left, true);

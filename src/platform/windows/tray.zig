@@ -31,6 +31,16 @@ pub extern "user32" fn SetForegroundWindow(H) callconv(.winapi) i32;
 extern "user32" fn PostQuitMessage(i32) callconv(.winapi) void;
 extern "user32" fn RegisterHotKey(H, i32, u32, u32) callconv(.winapi) i32;
 extern "user32" fn UnregisterHotKey(H, i32) callconv(.winapi) i32;
+extern "user32" fn FindWindowW([*:0]const u16, ?[*:0]const u16) callconv(.winapi) ?H;
+extern "user32" fn MessageBoxW(?H, [*:0]const u16, [*:0]const u16, u32) callconv(.winapi) i32;
+const print_id = 100;
+fn registerPrint(hwnd: H) bool {
+    while (RegisterHotKey(hwnd, print_id, 0x4000, 0x2c) == 0) {
+        const msg = wide("Print Screen is busy. Turn off the Print Screen shortcut in Windows Settings > Accessibility > Keyboard, or release it in the other app. You may need to sign out and back in. Retry or use Ctrl+Shift+A.");
+        if (MessageBoxW(null, msg, wide("Shotlet"), 0x35) != 4) return false;
+    }
+    return true;
+}
 fn popup(hwnd: H) void {
     const m = CreatePopupMenu() orelse return;
     defer _ = DestroyMenu(m);
@@ -45,6 +55,7 @@ fn callback(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.winapi) isize {
     switch (msg) {
         0x8001 => if (lp == 0x205 or lp == 0x202) popup(hwnd),
         0x312 => {
+            if (wp == print_id) _ = menu.activate(0);
             if (wp > 0 and wp <= menu.shortcuts.len) _ = menu.activate(wp - 1);
         },
         0x10 => PostQuitMessage(0),
@@ -52,7 +63,8 @@ fn callback(hwnd: H, msg: u32, wp: usize, lp: isize) callconv(.winapi) isize {
     }
     return 0;
 }
-pub fn run(keys: bool) !void {
+pub fn run(keys: bool, print_screen: ?bool) !void {
+    if (FindWindowW(wide("ShotletTray"), wide("Shotlet tray")) != null) return;
     const instance = win.GetModuleHandleW(null) orelse return error.NoModule;
     const class = win.Class{ .instance = instance, .cursor = null, .proc = callback, .name = wide("ShotletTray") };
     if (win.RegisterClassW(&class) == 0) return error.RegisterWindow;
@@ -68,6 +80,10 @@ pub fn run(keys: bool) !void {
     };
     defer if (keys) {
         for (1..menu.shortcuts.len + 1) |i| _ = UnregisterHotKey(hwnd, @intCast(i));
+    };
+    const owns_print = keys and (print_screen orelse false) and registerPrint(hwnd);
+    defer if (owns_print) {
+        _ = UnregisterHotKey(hwnd, print_id);
     };
     var msg: win.Msg = undefined;
     while (true) {

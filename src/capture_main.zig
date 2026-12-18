@@ -70,7 +70,7 @@ pub fn main(init: std.process.Init) !void {
             const home = init.environ_map.get("HOME") orelse return error.NoHome;
             const pictures = try std.fs.path.join(arena, &.{ home, "Pictures" });
             std.process.setCurrentPath(init.io, pictures) catch try std.process.setCurrentPath(init.io, home);
-            return menu.run(std.heap.smp_allocator, true);
+            return menu.run(true, null);
         }
     }
     const args: []const [:0]const u8 = if (argv.len <= 1) &.{ "shot", "--edit" } else argv[1..];
@@ -108,7 +108,7 @@ fn help(io: std.Io, msg: *std.Io.Writer.Allocating, command: *const spec.Command
 
 fn save(io: std.Io, p: parse.Parsed) !void {
     const gpa = std.heap.smp_allocator;
-    if (p.id() == .daemon) return menu.run(gpa, !p.flag("no-shortcuts"));
+    if (p.id() == .daemon) return menu.run(!p.flag("no-shortcuts"), p.flag("print-screen"));
     if (p.id() == .settings and p.flag("open") or p.id() == .history and p.flag("browse")) {
         if (p.opts.len != 1 or p.arg(0) != null) return error.ConflictingOptions;
         return @import("platform/host/panels.zig").show(gpa, p.id() == .history);
