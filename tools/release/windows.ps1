@@ -6,6 +6,7 @@ if (!(Test-Path $compiler)) {
     choco install nsis -y --no-progress
     if ($LASTEXITCODE) { throw 'NSIS installation failed' }
 }
+$binary = (Resolve-Path 'zig-out\release\x86_64-windows\bin\shotlet.exe').Path
 New-Item -ItemType Directory -Force dist | Out-Null
 & $compiler "/DVERSION=$Version" tools\release\windows.nsi
 if ($LASTEXITCODE) { throw 'NSIS build failed' }
@@ -26,7 +27,7 @@ if ($shortcut.TargetPath -ne $exe -or $shortcut.Arguments -ne 'daemon') {
     throw 'Incorrect Start menu shortcut'
 }
 if ((Get-ItemProperty $key).DisplayVersion -ne $Version) { throw 'Incorrect version' }
-if ((Get-FileHash $exe).Hash -ne (Get-FileHash 'zig-out/release/x86_64-windows/bin/shotlet.exe').Hash) {
+if ((Get-FileHash $exe).Hash -ne (Get-FileHash $binary).Hash) {
     throw 'Installed binary differs from build'
 }
 python -I tools/check-capture.py $exe

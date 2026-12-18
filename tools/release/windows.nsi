@@ -2,10 +2,10 @@
 Unicode true
 RequestExecutionLevel user
 Name "Shotlet"
-OutFile "../../dist/Shotlet-v${VERSION}-windows-x86_64-Setup.exe"
+OutFile "..\..\dist\Shotlet-v${VERSION}-windows-x86_64-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Shotlet"
-Icon "../../assets/shotlet.ico"
-UninstallIcon "../../assets/shotlet.ico"
+Icon "..\..\assets\shotlet.ico"
+UninstallIcon "..\..\assets\shotlet.ico"
 SetCompressor /SOLID lzma
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "Shotlet"
@@ -14,9 +14,9 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "Shotlet contributors"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Shotlet"
 !include "MUI2.nsh"
-!define MUI_ICON "../../assets/shotlet.ico"
-!define MUI_UNICON "../../assets/shotlet.ico"
-!insertmacro MUI_PAGE_LICENSE "../../LICENSE"
+!define MUI_ICON "..\..\assets\shotlet.ico"
+!define MUI_UNICON "..\..\assets\shotlet.ico"
+!insertmacro MUI_PAGE_LICENSE "..\..\LICENSE"
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -26,8 +26,8 @@ VIAddVersionKey "LegalCopyright" "Shotlet contributors"
 Section "Shotlet"
   SetShellVarContext current
   SetOutPath "$INSTDIR"
-  File "../../zig-out/release/x86_64-windows/bin/shotlet.exe"
-  File "../../LICENSE"
+  File "..\..\zig-out\release\x86_64-windows\bin\shotlet.exe"
+  File "..\..\LICENSE"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "Shotlet"
   WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
