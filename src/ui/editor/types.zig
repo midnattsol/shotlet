@@ -109,9 +109,17 @@ pub const max_panes = 8;
 /// What one surface shows: a View of the document and its caches. With
 /// one surface per monitor, each pane maps its monitor's image rect.
 pub const Pane = struct {
-    /// where the all-zero masks come from: whole pages straight from
-    /// the kernel, zero until written
-    pub const zeroed = std.heap.page_allocator;
+    /// Fresh anonymous pages read as zero without touching every pixel.
+    /// Allocator.alloc would fill them with undefined (0xaa in safe builds).
+    pub fn newMask(n: usize) ![]u8 {
+        if (n == 0) return &.{};
+        const pages = std.heap.PageAllocator.map(n, .of(u8)) orelse return error.OutOfMemory;
+        return pages[0..n];
+    }
+
+    fn freeMask(mask: []u8) void {
+        if (mask.len != 0) std.heap.PageAllocator.unmap(@alignCast(mask));
+    }
 
     alive: bool = false,
     /// buffer size and scale of the surface
@@ -161,9 +169,9 @@ pub const Pane = struct {
         self.viewc = &.{};
         gpa.free(self.viewc_dim);
         self.viewc_dim = &.{};
-        zeroed.free(self.stroke_mask);
+        freeMask(self.stroke_mask);
         self.stroke_mask = &.{};
-        zeroed.free(self.live_cov);
+        freeMask(self.live_cov);
         self.live_cov = &.{};
         gpa.free(self.bcache);
         self.bcache = &.{};
@@ -172,3 +180,16 @@ pub const Pane = struct {
         for (&self.backdrops) |*b| b.release(gpa);
     }
 };
+
+test "stroke and live coverage masks start transparent even after reuse" {
+    for (0..2) |_| {
+        var pane = Pane{};
+        defer pane.release(std.testing.allocator);
+        pane.stroke_mask = try Pane.newMask(8193);
+        pane.live_cov = try Pane.newMask(8193);
+        for ([_][]u8{ pane.stroke_mask, pane.live_cov }) |mask| {
+            try std.testing.expect(std.mem.allEqual(u8, mask, 0));
+            @memset(mask, 255);
+        }
+    }
+}

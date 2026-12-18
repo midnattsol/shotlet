@@ -22,7 +22,9 @@ def chunk(tag, data):
 
 
 with tempfile.TemporaryDirectory() as directory:
-    work = pathlib.Path(directory)
+    state = pathlib.Path(directory)
+    work = state / "output"
+    work.mkdir()
     env = dict(os.environ, XDG_STATE_HOME=directory, HOME=directory, LOCALAPPDATA=directory)
     source = work / "two pixels.png"
     target = work / "result.png"
@@ -50,6 +52,18 @@ with tempfile.TemporaryDirectory() as directory:
     run("record", "--full", "--region", "0,0,10,10", expected=1)
     run("edit", expected=2)
     run("edit", "missing.png", expected=1)
+    # A second interactive request exits before loading the image. Closing
+    # the owner must allow the next request, even with the lock file left.
+    lock, = state.rglob("editor.lock")
+    with lock.open("r+b") as owner:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(owner.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run("edit", "missing.png")
+    run("edit", "missing.png", expected=1)
     assert run("--version").startswith(b"shotlet ")
     run("shot", "--from", source.name, "--sel", "1,0,1,1", "-o", target.name)
     png = target.read_bytes()
@@ -73,7 +87,7 @@ with tempfile.TemporaryDirectory() as directory:
     run("shot", "--from", source.name, "--history", "--out", "kept.png")
     capture_id, size = run("history").split()
     assert len(capture_id) == 22 and size == b"2x1"
-    entry, = work.rglob(capture_id.decode())
+    entry, = state.rglob(capture_id.decode())
     assert (entry / "image.png").read_bytes() == (work / "kept.png").read_bytes()
     assert (entry / "thumb.png").is_file()
     assert not (entry / "source.png").exists()

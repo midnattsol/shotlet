@@ -44,6 +44,7 @@ shell_install() {
 
 # the capture
 shell_print() {
+    local frozen_before
     touch "$OUT/marker"
     sleep 1
     t0=$(date +%s%N)
@@ -61,6 +62,11 @@ shell_print() {
     drv pixel "$OUT/editor.png" 800 600
     check "  ... the editor shows the desktop (dimmed blue)" test "${VAL:2:6}" != "$DESKTOP_BG"
     drag 0 400 300 0 600 400 0 800 500
+    frozen_before=$(shell_count "frozen screen shown")
+    drv key print
+    sleep 0.6
+    check "Print during selection does not freeze the desktop again" eq "$(shell_count 'frozen screen shown')" "$frozen_before"
+    check "Print during selection keeps a single editor" eq "$(shell_count 'startup: capture=')" 1
     keys enter
     check "Copy gives the selection" clip_is clip 400x200
     check "  ... with the desktop's pixels, not the cursor or a dim" pixel_near "$OUT/clip.png" 200 100 "$DESKTOP_BG"

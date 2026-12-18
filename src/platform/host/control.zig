@@ -16,6 +16,15 @@ fn file(name: []const u8) !File {
     sys.mkdirAll(std.fs.path.dirname(path).?, 0o700);
     return ioFile().createFile(sys.io, path, .{ .read = true, .truncate = false, .permissions = if (@import("builtin").os.tag == .windows) .default_file else .fromMode(0o600) });
 }
+/// The tray and native shortcuts start independent processes.
+pub fn claimEditor() !?File {
+    const owner = try file("editor.lock");
+    errdefer owner.close(sys.io);
+    if (try sys.tryLock(owner)) return owner;
+    owner.close(sys.io);
+    return null;
+}
+
 fn read(f: File) !State {
     var b: [1]u8 = undefined;
     if (try f.readPositionalAll(sys.io, &b, 0) != 1) return error.RecorderStarting;

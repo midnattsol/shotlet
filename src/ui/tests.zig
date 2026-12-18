@@ -10,6 +10,7 @@ comptime {
     _ = @import("doc.zig");
     _ = @import("drag.zig");
     _ = @import("editor.zig");
+    _ = @import("editor/types.zig");
     _ = @import("editor_ui.zig");
     _ = @import("floatui.zig");
     _ = @import("floatwin.zig");

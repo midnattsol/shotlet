@@ -152,15 +152,15 @@ fn sizePane(ed: *Editor, p: *Pane, idx: u8, w: u32, h: u32) void {
 }
 
 /// Pane `p`'s buffer-sized caches. The two masks start all zero and
-/// are mostly never written: fresh pages from the kernel (Pane.zeroed)
+/// are mostly never written: fresh pages from the kernel (Pane.newMask)
 /// cost nothing until a stroke touches them.
 fn allocPane(ed: *const Editor, p: *Pane) !void {
     const n: usize = @as(usize, p.width) * p.height;
     errdefer p.release(ed.alloc);
     p.viewc = try ed.alloc.alloc(u32, n);
     p.viewc_dim = try ed.alloc.alloc(u32, n);
-    p.stroke_mask = try editor.Pane.zeroed.alloc(u8, n);
-    p.live_cov = try editor.Pane.zeroed.alloc(u8, n);
+    p.stroke_mask = try Pane.newMask(n);
+    p.live_cov = try Pane.newMask(n);
     p.view_stale = true;
     p.cached_y = null;
 }

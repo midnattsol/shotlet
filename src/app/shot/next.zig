@@ -39,6 +39,7 @@ pub fn screen(c: mode_flow.Ctx, ed: *Editor, cap: *capture.Capture) !void {
 /// the GNOME extension (clicks and keys can be shown).
 pub fn record(c: mode_flow.Ctx, ed: *Editor, cap: *const capture.Capture, overlays: bool) !void {
     leave(ed, c.win);
+    c.guard.release();
     log.info("capture mode: record, the picker on this capture", .{});
     try record_cli.pickOnCapture(c.gpa, c.env, cap, overlays);
 }
@@ -58,5 +59,6 @@ pub fn scroll(c: mode_flow.Ctx, cap: *capture.Capture) !?mode_flow.Edit {
 
 pub fn restart(c: mode_flow.Ctx, ed: *Editor) void {
     leave(ed, c.win);
+    c.guard.release();
     relaunch.capture(c.env, ed.next_capture);
 }

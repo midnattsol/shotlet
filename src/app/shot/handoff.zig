@@ -26,6 +26,7 @@ pub const Ctx = struct {
     cfg: *const config.Config,
     win: *window.Window,
     ed: *editor_mod.Editor,
+    guard: *@import("guard.zig"),
 };
 
 /// Close the editor. `what`: the capture to keep (null: nothing, a
@@ -44,6 +45,7 @@ pub fn close(c: Ctx, what: ?keep_mod.What, thumbnail: bool) void {
         sys.close(job.ready);
     }
     c.win.closeWindow();
+    c.guard.release(); // encoding history can outlive the window
     if (job.kept) |*k| keep_mod.finishEntry(c.gpa, c.cfg, k, job.what);
 }
 

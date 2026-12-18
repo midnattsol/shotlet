@@ -43,6 +43,7 @@ pub const munmap = io.munmap;
 pub const fsync = io.fsync;
 pub const fchmod = io.fchmod;
 pub const dup2 = io.dup2;
+pub const tryLock = io.tryLock;
 pub const lockExclusive = io.lockExclusive;
 pub const FileId = io.FileId;
 pub const fileId = io.fileId;

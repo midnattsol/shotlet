@@ -54,6 +54,16 @@ function passing(win) {
     return win.get_wm_class() === APP_ID && (roleOf(win) || win.get_title() === FULLSCREEN_TITLE);
 }
 
+// Reject a repeated shortcut before freezing or encoding the desktop.
+// A thumbnail, a pin or the settings window must not block a capture.
+export function editorVisible() {
+    return global.get_window_actors().some(actor => {
+        const win = actor.meta_window;
+        return win?.get_wm_class() === APP_ID && win.get_title() === FULLSCREEN_TITLE &&
+            win.showing_on_its_workspace() && win.located_on_workspace(global.workspace_manager.get_active_workspace());
+    });
+}
+
 export class ShotletWindows {
     constructor() {
         // window -> {ids: [signal ids], role, monitor, handed_back, born}

@@ -145,6 +145,14 @@ pub fn lockExclusive(fd: fd_t) !void {
     _ = try retryIntr(linux.flock, .{ fd, 2 }); // LOCK_EX
 }
 
+pub fn tryLock(fd: fd_t) !bool {
+    _ = retryIntr(linux.flock, .{ fd, 2 | 4 }) catch |err| switch (err) { // LOCK_EX | LOCK_NB
+        error.WouldBlock => return false,
+        else => return err,
+    };
+    return true;
+}
+
 /// Identity of an open file (device + inode).
 pub const FileId = struct { dev_major: u32, dev_minor: u32, ino: u64 };
 

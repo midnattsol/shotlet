@@ -10,6 +10,7 @@ const capture = @import("platform/api/capture.zig");
 const menu = @import("platform/host/menu.zig");
 const settings = @import("platform/host/settings.zig");
 const history = @import("platform/host/history.zig");
+const control = @import("platform/host/control.zig");
 const session = @import("platform/host/session.zig");
 const output_option: spec.Option = .{ .long = "out", .short = 'o', .kind = .file, .value = "FILE", .default = "shotlet.png", .help = "Create a new PNG without overwriting existing files" };
 
@@ -114,9 +115,14 @@ fn save(io: std.Io, p: parse.Parsed) !void {
         return @import("platform/host/panels.zig").show(gpa, p.id() == .history);
     }
     if (p.id() == .settings) return settings.run(gpa, p.value("set"));
-    if (p.id() == .record and try @import("platform/host/control.zig").request(p)) return;
+    if (p.id() == .record and try control.request(p)) return;
     if (p.id() == .history and p.arg(0) == null) return history.list(gpa);
     const interactive = p.id() == .history or p.id() == .edit or p.id() == .area or p.id() == .text or p.flag("edit");
+    const owner = if (interactive and @import("app/env.zig").xdg.state_home != null)
+        (try control.claimEditor()) orelse return
+    else
+        null;
+    defer if (owner) |f| f.close(io);
     if (p.id() == .text and !@import("platform/api.zig").ocr.available()) return error.TesseractUnavailable;
     var name: [64]u8 = undefined;
     const dest = if (p.id() == .pin) "" else try destination(io, p.value("out"), &name, try session.extension(p));

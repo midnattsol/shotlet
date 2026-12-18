@@ -62,7 +62,7 @@ import {Freeze, NO_INPUT} from './freeze.js';
 import {discard, layout, shoot, strips} from './shoot.js';
 import {spawnWatched} from './spawn.js';
 import {APP_ID, CallError, fileId, monotonicMs, normalizeAccel, reply, roleOf} from './util.js';
-import {ShotletWindows} from './windows.js';
+import {editorVisible, ShotletWindows} from './windows.js';
 
 const BUS_NAME = 'dev.shotlet.Shell1';
 const OBJECT_PATH = '/dev/shotlet/Shell1';
@@ -249,7 +249,7 @@ export default class ShotletExtension extends Extension {
             if (!MODES.includes(mode) || delay > 60)
                 throw new CallError('Failed', 'no such capture mode');
             const now = monotonicMs();
-            if (this._busy || now - this._lastBusCapture < BUS_INTERVAL_MS)
+            if (this._busy || editorVisible() || now - this._lastBusCapture < BUS_INTERVAL_MS)
                 throw new CallError('Busy', 'one capture at a time, at most one a second');
             this._lastBusCapture = now;
             const started = this._capture(t0, true, mode, delay);
@@ -362,6 +362,8 @@ export default class ShotletExtension extends Extension {
     // Take the screenshot (of every monitor, or of the window picked) and
     // start shotlet on it, after `delay` seconds.
     async _capture(t0, fromBus, mode = 'area', delay = 0, extra = []) {
+        if (editorVisible())
+            return;
         if (this._busy)
             throw new CallError('Busy', 'a capture is under way');
         if (Main.sessionMode.isLocked)

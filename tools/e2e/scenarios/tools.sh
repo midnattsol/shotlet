@@ -18,6 +18,7 @@ scenario_tools() {
     drv mkpng "$IMG" 1600 900 "$PIC_BG" 200,150,700,450,ffffff 900,200,1300,600,"$ORANGE" ||
         { fail "test picture"; return; }
     drv move 0 800 450
+    tools_pencil
     tools_picker
     tools_ruler
     tools_spotlight
@@ -34,7 +35,32 @@ scenario_tools() {
     drv_stop
 }
 
+# First stroke on a fresh pane. Both corners off the diagonal stay white.
+tools_pencil() {
+    edit_on pencil
+    keys p
+    approach 0 260 210
+    drv down && drv move 0 420 300 && drv sleep 100 && drv move 0 620 400
+    sleep 0.3
+    shot 0 pencil-live
+    check "live pencil leaves the background clear" pixel_near "$OUT/pencil-live.png" 570 240 ffffff
+    drv up
+    sleep 0.3
+    shot 0 pencil
+    drv pixel "$OUT/pencil.png" 420 300
+    check "pencil draws the stroke" test "${VAL:2:6}" != ffffff
+    check "pencil leaves upper corner clear" pixel_near "$OUT/pencil.png" 570 240 ffffff
+    check "pencil leaves lower corner clear" pixel_near "$OUT/pencil.png" 310 360 ffffff
+    edit_close esc esc esc
+}
+
 edit_on() { # edit_on NAME: the picture in the editor, (100,100) 1300x700 selected
+    # The clipboard can be ready before the previous editor has faded out.
+    # Wait for the window, not the process that keeps serving the clipboard.
+    local lock="$XDG_RUNTIME_DIR/shotlet-editor-${WAYLAND_DISPLAY##*/}.lock"
+    if [ -e "$lock" ]; then
+        flock -w 5 "$lock" true || { fail "previous editor still active"; return 1; }
+    fi
     run_shotlet "$1" shot --from "$IMG" --sel 100,100,1300,700
     wait_editor 10
 }

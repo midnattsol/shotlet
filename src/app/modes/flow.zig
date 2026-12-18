@@ -36,6 +36,7 @@ pub const Ctx = struct {
     bus: *desktop.Bus,
     cfg: *config.Config,
     win: *window.Window,
+    guard: *@import("../shot/guard.zig"),
 };
 
 /// How the editor should open.
@@ -122,6 +123,7 @@ fn instant(c: Ctx, cap: *capture.Capture, r: geom.Rect, alpha: bool) !Outcome {
     const s = &c.cfg.modes;
     log.info("capture mode: {d}x{d} at {d},{d}, then {t}", .{ r.w, r.h, r.x, r.y, s.after });
     if (s.after == .editor) return .{ .edit = .{ .sel = r, .keep_alpha = alpha } };
+    c.guard.release(); // clipboard ownership may outlive the capture
     // a window is already framed; screens get the beautify frame here
     const b: doc_mod.Beautify = if (alpha) .{} else beautify(c.cfg);
     const exported = try doc_mod.exportImage(c.gpa, cap.image.pixels, cap.image.width, cap.image.height, .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h }, b);

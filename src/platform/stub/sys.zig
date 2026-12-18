@@ -121,6 +121,10 @@ pub fn readBounded(gpa: std.mem.Allocator, fd: fd_t, max: usize, deadline_ms: ?i
 pub fn fsync(fd: fd_t) void {
     _ = fd;
 }
+pub fn tryLock(fd: fd_t) Error!bool {
+    _ = fd;
+    return error.SyscallFailed;
+}
 pub fn lockExclusive(fd: fd_t) Error!void {
     _ = fd;
     return error.SyscallFailed;
@@ -141,6 +145,7 @@ pub fn openRead(path: []const u8) Error!fd_t {
     _ = path;
     return error.NotFound;
 }
+pub const openAppend = createWrite;
 pub fn createWrite(path: []const u8) Error!fd_t {
     _ = path;
     return error.AccessDenied;

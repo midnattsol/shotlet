@@ -22,6 +22,7 @@ const deliver = @import("deliver.zig");
 const refused = @import("refused.zig");
 const out = @import("../cli/out.zig");
 const handoff = @import("shot/handoff.zig");
+const Guard = @import("shot/guard.zig");
 const next = @import("shot/next.zig");
 const handed = @import("shot/handed.zig");
 const Timeline = @import("shot/timeline.zig").Timeline;
@@ -68,6 +69,14 @@ pub fn run(gpa: std.mem.Allocator, env: Env, from: From, preset_sel: ?[4]i32, sm
     var frozen: Frozen = .{ .gpa = gpa, .bus = &bus, .id = if (from.shell) |s| s.id else null };
     defer frozen.end();
 
+    // The GNOME handoff starts a new process. Only that recipient owns
+    // the editor. Its loader still drains the pieces on a duplicate.
+    var guard = try Guard.enter(env) orelse {
+        if (from.image) |image| gpa.free(image.pixels);
+        return;
+    };
+    defer guard.release();
+
     // the capture backend's warm-up (Linux: dlopen(libpipewire), ~50-80ms)
     // overlaps the rest of setup
     const warmup_thread = if (from.any()) null else std.Thread.spawn(.{}, warmupCapture, .{}) catch null;
@@ -97,7 +106,8 @@ pub fn run(gpa: std.mem.Allocator, env: Env, from: From, preset_sel: ?[4]i32, sm
     defer cap.deinit(gpa);
     if (from.req.delay_s > 0) win.closeWindow();
     t.mark(.capture);
-    var edit = (try editFor(.{ .gpa = gpa, .env = env, .bus = &bus, .cfg = &cfg, .win = &win }, &cap, from)) orelse return;
+    const ctx: mode_flow.Ctx = .{ .gpa = gpa, .env = env, .bus = &bus, .cfg = &cfg, .win = &win, .guard = &guard };
+    var edit = (try editFor(ctx, &cap, from)) orelse return;
     defer gpa.free(edit.windows);
 
     if (!early) try openEditor(&win, &cap, perMonitor(&cap));
@@ -105,7 +115,7 @@ pub fn run(gpa: std.mem.Allocator, env: Env, from: From, preset_sel: ?[4]i32, sm
     log.info("startup: capture={d}ms total={d}ms", .{ t.at.get(.capture) - t.at.get(.shotlet), t.at.get(.surfaces) - t.at.get(.shotlet) });
     edit.timeline = &t;
     edit.on_screen = .{ .ctx = &frozen, .f = Frozen.onScreen };
-    try editAndFinish(gpa, env, &bus, &cfg, &win, &cap, preset_sel, smoke_ms, null, edit);
+    try editAndFinish(ctx, &cap, preset_sel, smoke_ms, null, edit);
 }
 
 /// What the editor opens with after the capture (null: no editor).
@@ -220,13 +230,12 @@ const Reopen = struct {
 /// keeping the capture for quick access and the history. The mode
 /// strip's Scroll picks a region on this same capture (its editor gone
 /// first) and opens the tall image in a new editor.
-pub fn editAndFinish(gpa: std.mem.Allocator, env: Env, bus: *desktop.Bus, cfg: *config.Config, win: anytype, cap: *capture.Capture, preset_sel: ?[4]i32, smoke_ms: i64, reopen: ?Reopen, edit: mode_flow.Edit) !void {
-    var then = try editOnce(gpa, env, bus, cfg, win, cap, preset_sel, smoke_ms, reopen, edit);
+fn editAndFinish(ctx: mode_flow.Ctx, cap: *capture.Capture, preset_sel: ?[4]i32, smoke_ms: i64, reopen: ?Reopen, edit: mode_flow.Edit) !void {
+    var then = try editOnce(ctx, cap, preset_sel, smoke_ms, reopen, edit);
     while (then == .scroll) {
-        const ctx: mode_flow.Ctx = .{ .gpa = gpa, .env = env, .bus = bus, .cfg = cfg, .win = win };
         const tall = (try next.scroll(ctx, cap)) orelse return;
-        try openEditor(win, cap, perMonitor(cap));
-        then = try editOnce(gpa, env, bus, cfg, win, cap, null, 0, null, tall);
+        try openEditor(ctx.win, cap, perMonitor(cap));
+        then = try editOnce(ctx, cap, null, 0, null, tall);
     }
 }
 
@@ -234,7 +243,12 @@ pub fn editAndFinish(gpa: std.mem.Allocator, env: Env, bus: *desktop.Bus, cfg: *
 /// capture.
 const Then = enum { done, scroll };
 
-fn editOnce(gpa: std.mem.Allocator, env: Env, bus: *desktop.Bus, cfg: *config.Config, win: anytype, cap: *capture.Capture, preset_sel: ?[4]i32, smoke_ms: i64, reopen: ?Reopen, edit: mode_flow.Edit) !Then {
+fn editOnce(ctx: mode_flow.Ctx, cap: *capture.Capture, preset_sel: ?[4]i32, smoke_ms: i64, reopen: ?Reopen, edit: mode_flow.Edit) !Then {
+    const gpa = ctx.gpa;
+    const env = ctx.env;
+    const bus = ctx.bus;
+    const cfg = ctx.cfg;
+    const win = ctx.win;
     var ed = editor_mod.Editor.init(gpa, win, &cap.image);
     ed.tools.env = env;
     ed.monitors = cap.monitors;
@@ -248,7 +262,6 @@ fn editOnce(gpa: std.mem.Allocator, env: Env, bus: *desktop.Bus, cfg: *config.Co
     if (edit.note.len > 0) ed.tools.toast.show(.done, edit.note.text(), 3000);
     ed.opening.timeline = edit.timeline;
     ed.opening.on_screen = edit.on_screen;
-    const ctx: mode_flow.Ctx = .{ .gpa = gpa, .env = env, .bus = bus, .cfg = cfg, .win = win };
     ed.capmode = .{ .on = edit.modes, .windows = edit.windows, .window_ok = edit.window_ok, .screen_in_place = edit.modes and mode_flow.screenOpensEditor(ctx) };
     defer ed.deinit();
     if (reopen) |r| try ed.restore(r.doc);
@@ -259,7 +272,7 @@ fn editOnce(gpa: std.mem.Allocator, env: Env, bus: *desktop.Bus, cfg: *config.Co
         if (reopen == null and (result.action == .copied or result.action == .save or result.action == .save_as)) if (ed.doc.sel) |r|
             last_area.remember(gpa, env.home, cap, .{ .x = r.x, .y = r.y, .w = r.w, .h = r.h });
 
-        const f: Finish = .{ .gpa = gpa, .env = env, .bus = bus, .cfg = cfg, .win = win, .ed = &ed, .replace = if (reopen) |r| r.kept else null };
+        const f: Finish = .{ .guard = ctx.guard, .gpa = gpa, .env = env, .bus = bus, .cfg = cfg, .win = win, .ed = &ed, .replace = if (reopen) |r| r.kept else null };
         switch (result.action) {
             // the mode strip's other capture modes (shot/next.zig)
             .new_capture => next.restart(ctx, &ed),
@@ -297,6 +310,7 @@ fn configureEditor(ed: *editor_mod.Editor, bus: *desktop.Bus, cfg: *const config
 
 /// What happens after the editor closed with a result.
 const Finish = struct {
+    guard: *Guard,
     gpa: std.mem.Allocator,
     env: Env,
     bus: *desktop.Bus,
@@ -356,7 +370,7 @@ const Finish = struct {
         // annotating a pin: it shows the result (or comes back as it was)
         _ = launch.backToPin(data);
         const what: ?keep_mod.What = if (data) |d| .{ .image_png = d, .source = ed.img, .doc = &ed.doc, .beautify = ed.beautify, .saved = saved_path, .replace = f.replace, .at = open_tool.selectionCentre(ed) } else null;
-        handoff.close(.{ .gpa = f.gpa, .env = f.env, .cfg = f.cfg, .win = f.win, .ed = ed }, what, f.cfg.showsThumbnail(saved_path.len > 0));
+        handoff.close(.{ .gpa = f.gpa, .env = f.env, .cfg = f.cfg, .win = f.win, .ed = ed, .guard = f.guard }, what, f.cfg.showsThumbnail(saved_path.len > 0));
         ed.releaseCaches(); // serving may outlive the session; drop ~140MB
     }
 };
@@ -390,6 +404,8 @@ pub fn runEdit(gpa: std.mem.Allocator, env: Env, root: []const u8, id: []const u
 /// The editor on a picture that is not a capture of this run (a file, a
 /// kept capture): a session of its own, on the monitor the compositor picks.
 pub fn editGiven(gpa: std.mem.Allocator, env: Env, cap: *capture.Capture, reopen: ?Reopen) !void {
+    var guard = try Guard.enter(env) orelse return;
+    defer guard.release();
     var bus = try desktop.connect(gpa, env);
     defer bus.deinit();
     var cfg = config.load(gpa, env.home);
@@ -399,7 +415,7 @@ pub fn editGiven(gpa: std.mem.Allocator, env: Env, cap: *capture.Capture, reopen
     var win = try window.Window.init(gpa, env);
     defer win.deinit();
     try win.open("Shotlet", .{ .fullscreen = true });
-    try editAndFinish(gpa, env, &bus, &cfg, &win, cap, null, 0, reopen, .{});
+    try editAndFinish(.{ .gpa = gpa, .env = env, .bus = &bus, .cfg = &cfg, .win = &win, .guard = &guard }, cap, null, 0, reopen, .{});
 }
 
 /// Get the image to edit. Null means the person cancelled a dialog: the

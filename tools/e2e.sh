@@ -69,7 +69,7 @@ fi
 # missing_tools: what the suite needs and this system lacks, space-led
 missing_tools() {
     local t f missing=
-    for t in gnome-shell dbus-run-session pipewire wireplumber gdbus wl-paste wl-copy; do
+    for t in gnome-shell dbus-run-session pipewire wireplumber gdbus wl-paste wl-copy flock; do
         command -v "$t" >/dev/null || missing="$missing $t"
     done
     for f in /usr/libexec/xdg-desktop-portal /usr/libexec/xdg-desktop-portal-gnome; do
