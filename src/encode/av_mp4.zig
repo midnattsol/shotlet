@@ -30,6 +30,7 @@ pub const Mp4 = struct {
     header_written: bool = false,
     encoder_name: []const u8 = "",
     frames: u64 = 0,
+    converter: yuv.Converter = .{},
 
     /// Open `path` for writing; error when the libraries cannot do it
     /// (the caller then tries the ffmpeg program).
@@ -122,7 +123,7 @@ pub const Mp4 = struct {
         try check(av.util.av_frame_make_writable(f), "frame writable");
         const data = av.field([8]?[*]u8, f, av.frame_data);
         const ls = av.field([8]c_int, f, av.frame_linesize);
-        yuv.toI420(px, stride, self.opts.width, self.opts.height, .{
+        self.converter.frame(px, stride, self.opts.width, self.opts.height, .{
             .y = data[0].?,
             .u = data[1].?,
             .v = data[2].?,
@@ -163,6 +164,7 @@ pub const Mp4 = struct {
     }
 
     pub fn close(self: *Mp4) void {
+        self.converter.deinit();
         if (self.fmt) |fmt| {
             if (self.header_written) _ = av.format.av_write_trailer(fmt);
             _ = av.format.avio_closep(av.field(?*Ctx, fmt, av.fmt_pb));

@@ -22,6 +22,7 @@ const Editor = editor.Editor;
 const Canvas = render.Canvas;
 const Point = shapes_mod.Point;
 const Rect = shapes_mod.Rect;
+const Spotlight = @import("../tools/spotlight.zig").Preview;
 const Shape = shapes_mod.Shape;
 
 /// What composeRegionTo darkens outside the selection to.
@@ -108,18 +109,21 @@ pub fn renderPane(ed: *Editor, idx: u8) !void {
     const px = try ed.win.backBufferOf(idx);
     const bi = ed.win.surfaceList()[idx].cur_buf;
     const p = &ed.pn().pending[bi];
+    const spot = liveSpotlight(ed);
+    Spotlight.damage(ed.pn().spots[bi], spot, ed.screenRect(), p);
     // the fade-in blends whole frames: nothing of the last one is reusable
     const entering = fade.enterLevel(ed);
     if (entering != null) p.add(ed.screenRect());
     // past ~half the screen one full pass beats many partial ones
     if (p.area() * 2 > @as(i64, ed.pn().width) * ed.pn().height) {
-        composeWhole(ed, px);
+        composeWhole(ed, px, spot);
     } else {
-        for (p.slice()) |r| composeRegion(ed, px, r);
+        for (p.slice()) |r| composeRegion(ed, px, r, spot);
     }
     var canvas = Canvas.init(px, ed.pn().width, ed.pn().height);
     canvas.mask = ed.pn().stroke_mask;
-    drawLiveShapes(ed, &canvas);
+    if (spot == null) drawLiveShapes(ed, &canvas);
+    ed.pn().spots[bi] = spot;
     ui.drawChrome(ed, &canvas);
     if (entering) |k| fade.blendIn(ed, px, k);
 
@@ -131,21 +135,25 @@ pub fn renderPane(ed: *Editor, idx: u8) !void {
 
 /// The whole background, in bands (a 4K frame on its first frames, the
 /// fade-in, a big change).
-fn composeWhole(ed: *Editor, px: []u32) void {
+fn composeWhole(ed: *Editor, px: []u32, spot: ?Spotlight) void {
     const Ctx = struct {
         ed: *Editor,
         px: []u32,
+        spot: ?Spotlight,
         fn band(c: @This(), b: Rect) void {
-            composeRegion(c.ed, c.px, b);
+            composeRegion(c.ed, c.px, b, c.spot);
         }
     };
-    bands.run(ed.screenRect(), Ctx{ .ed = ed, .px = px }, Ctx.band);
+    bands.run(ed.screenRect(), Ctx{ .ed = ed, .px = px, .spot = spot }, Ctx.band);
 }
 
 /// Paint the background for buffer rect `region`: the dimmed view, the
 /// bright selection (or its beautify frame) and the live stroke.
-fn composeRegion(ed: *Editor, px: []u32, region: Rect) void {
+fn composeRegion(ed: *Editor, px: []u32, region: Rect, spot: ?Spotlight) void {
     composeRegionTo(ed, px, ed.pn().width, .{ .x = 0, .y = 0 }, region);
+    // The background already includes the selection dim. Apply the
+    // spotlight here, once, even when two damage rectangles overlap.
+    if (spot) |s| s.paint(px, ed.pn().width, region.intersect(ed.screenRect()) orelse return);
 }
 
 /// composeRegion into `dst`, a buffer `stride` pixels wide whose first
@@ -169,8 +177,7 @@ pub fn composeRegionTo(ed: *Editor, dst: []u32, stride: usize, origin: Point, re
 /// Row `y` of `r`: dimmed outside `bright`, inside it the view (or the
 /// beautify cache when `beauty`).
 inline fn composeRow(ed: *Editor, dst: []u32, stride: usize, origin: Point, r: Rect, y: i32, bright: ?Rect, beauty: bool) void {
-    const w: usize = ed.pn().width;
-    const row = @as(usize, @intCast(y)) * w;
+    const row = ed.pn().cacheRow(@intCast(y));
     // dst[drow + x] is buffer pixel (x, y)
     const drow = @as(usize, @intCast(y - origin.y)) * stride -% @as(usize, @intCast(origin.x));
     var x0 = r.right();
@@ -250,26 +257,32 @@ pub fn caretRect(ed: *const Editor) ?Rect {
 fn drawLiveShapes(ed: *Editor, canvas: *Canvas) void {
     const sel = ed.selBuf() orelse return drawLiveShapesRaw(ed, canvas);
     const lb = Rect.intersect(liveBounds(ed), ed.screenRect()) orelse return;
-    if (Rect.intersect(lb, sel)) |in| if (in.x == lb.x and in.y == lb.y and in.w == lb.w and in.h == lb.h)
-        return drawLiveShapesRaw(ed, canvas);
-    // remember the pixels outside the selection, draw, then darken the
-    // ones the shapes changed
-    const w: usize = @intCast(lb.w);
-    const before = ed.alloc.alloc(u32, w * @as(usize, @intCast(lb.h))) catch return drawLiveShapesRaw(ed, canvas);
+    // Only pixels outside the selection can need a second pass.
+    var pieces: [4]Rect = undefined;
+    const outside = lb.subtract(sel, &pieces);
+    if (outside.len == 0) return drawLiveShapesRaw(ed, canvas);
+    var count: usize = 0;
+    for (outside) |r| count += @intCast(r.area());
+    const before = ed.alloc.alloc(u32, count) catch return drawLiveShapesRaw(ed, canvas);
     defer ed.alloc.free(before);
-    const cw: usize = @intCast(canvas.w);
-    for (0..@intCast(lb.h)) |row| {
-        const off = (@as(usize, @intCast(lb.y)) + row) * cw + @as(usize, @intCast(lb.x));
-        @memcpy(before[row * w ..][0..w], canvas.px[off..][0..w]);
-    }
-    drawLiveShapesRaw(ed, canvas);
-    for (0..@intCast(lb.h)) |row| {
-        const y = lb.y + @as(i32, @intCast(row));
-        const off = @as(usize, @intCast(y)) * cw + @as(usize, @intCast(lb.x));
-        for (canvas.px[off..][0..w], before[row * w ..][0..w], 0..) |*px, old, col| {
-            if (px.* == old) continue;
-            if (sel.contains(lb.x + @as(i32, @intCast(col)), y)) continue;
-            dim.dimRow(&.{px.*}, px[0..1], ed.dim_keep);
+    inline for (.{ false, true }) |compare| {
+        if (compare) drawLiveShapesRaw(ed, canvas);
+        var pos: usize = 0;
+        for (outside) |r| {
+            var y = r.y;
+            while (y < r.bottom()) : (y += 1) {
+                const off = @as(usize, @intCast(y)) * @as(usize, @intCast(canvas.w)) + @as(usize, @intCast(r.x));
+                const row = canvas.px[off..][0..@intCast(r.w)];
+                const saved = before[pos..][0..row.len];
+                pos += row.len;
+                if (!compare) {
+                    @memcpy(saved, row);
+                    continue;
+                }
+                for (row, saved) |*px, old| {
+                    if (px.* != old) dim.dimRow(&.{px.*}, px[0..1], ed.dim_keep);
+                }
+            }
         }
     }
 }
@@ -285,8 +298,18 @@ fn drawLiveShapesRaw(ed: *Editor, canvas: *Canvas) void {
     }
 }
 
+fn liveSpotlight(ed: *const Editor) ?Spotlight {
+    const s = if (ed.cur) |*cur| blk: {
+        if (ed.lifted != null) return null;
+        break :blk cur;
+    } else if (ed.lifted) |i| &ed.doc.shapes.items[i] else return null;
+    if (s.tool != .spotlight) return null;
+    return Spotlight.init(s, ed.pn().view.xform());
+}
+
 /// Screen footprint of the live shapes, for damage tracking.
 pub fn liveBounds(ed: *const Editor) Rect {
+    if (liveSpotlight(ed) != null) return Rect.empty;
     var r = Rect.empty;
     if (ed.cur) |*s| {
         if (s.tool != .pen and s.tool != .highlight) r = Rect.unite(r, s.bounds());

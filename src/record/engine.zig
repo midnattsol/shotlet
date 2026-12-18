@@ -217,11 +217,24 @@ pub const Engine = struct {
             log.warn("stopped: {t}", .{err});
             self.err = err;
             self.has_err.store(true, .release);
-            if (self.sink) |*s| s.abort();
+            self.abortSink();
             self.sink = null;
         };
         if (self.audio_thread) |t| t.join();
         self.audio_thread = null;
+    }
+
+    // Unblock a pending audio write before closing either input. Keep
+    // the sink alive until the last audio callback has returned.
+    fn abortSink(self: *Engine) void {
+        const s = if (self.sink) |*sink| sink else return;
+        self.abort.store(true, .release);
+        if (self.audio_thread) |t| {
+            if (s.ff) |*ff| ff.interrupt();
+            t.join();
+            self.audio_thread = null;
+        }
+        s.abort();
     }
 
     fn waitFirst(self: *Engine) !void {
@@ -264,7 +277,7 @@ pub const Engine = struct {
         if (self.sink.?.has_audio) self.audio_thread = try std.Thread.spawn(.{}, audioMain, .{self});
         try self.pump(sw, sh, scaled);
         if (self.abort.load(.acquire)) {
-            self.sink.?.abort();
+            self.abortSink();
             return;
         }
         if (self.audio_thread) |t| t.join();
@@ -290,16 +303,19 @@ pub const Engine = struct {
                 _ = self.latest.arrived.waitPast(self.latest.arrived.current(), @intCast(std.math.clamp(@divTrunc(wait_ns, std.time.ns_per_ms), 1, 50)));
                 continue;
             }
-            const count = self.latest.received();
-            const fresh = count != last_count;
-            if (fresh) px = self.latest.acquire().?;
-            last_count = count;
+            // On startup hold the first picture across missed ticks.
+            // When catching up later, fetch the newest frame only after
+            // writing repeats: the pipe can take several ticks itself.
+            const picture_at = if (pacer.next == 0) 0 else due - 1;
             var k: u64 = 0;
             while (k < due) : (k += 1) {
                 const idx = pacer.next;
-                // an unchanged picture is only written where the encoder
-                // needs every frame (the ffmpeg pipe) and at the very end
-                if (fresh and k == due - 1) {
+                const next_picture = if (k == picture_at)
+                    self.picture(&last_count, !stopping and due == 1, now_media - pacer.nextAt())
+                else
+                    null;
+                if (next_picture) |frame| {
+                    px = frame;
                     try self.emit(px, sw, sh, scaled, idx);
                     last_idx = idx;
                 } else if (self.sink.?.needsEveryFrame()) {
@@ -312,6 +328,18 @@ pub const Engine = struct {
         // the last picture shows until the end
         if (self.frames > 1 and last_idx < self.frames - 1 and self.opts.format == .mp4 and !self.sink.?.needsEveryFrame() and px.len > 0)
             try self.emit(px, sw, sh, scaled, self.frames - 1);
+    }
+
+    /// The compositor and encoder have independent clocks. Give a
+    /// slightly late picture up to 3 ms after the tick before repeating
+    /// the last one. Never shift the grid or wait when catching up.
+    fn picture(self: *Engine, seen: *u64, on_time: bool, late_ns: i64) ?[]const u32 {
+        const seq = self.latest.arrived.current();
+        if (self.latest.acquireNew(seen)) |px| return px;
+        if (!on_time or self.opts.fps < 50 or late_ns >= 3 * std.time.ns_per_ms) return null;
+        const ms = @divTrunc(3 * std.time.ns_per_ms - late_ns, std.time.ns_per_ms);
+        if (ms > 0) _ = self.latest.arrived.waitPast(seq, @intCast(ms));
+        return self.latest.acquireNew(seen);
     }
 
     fn emit(self: *Engine, px: []const u32, sw: u32, sh: u32, scaled: []u32, idx: u64) !void {
@@ -329,7 +357,7 @@ pub const Engine = struct {
     fn audioMain(self: *Engine) void {
         const buf = self.gpa.alloc(i16, audio.rate * audio.channels / 2) catch return;
         defer self.gpa.free(buf);
-        while (!self.stopping.load(.acquire)) {
+        while (!self.stopping.load(.acquire) and !self.abort.load(.acquire)) {
             self.flushAudio(buf, self.media()) catch return;
             sys.sleepMs(20);
         }

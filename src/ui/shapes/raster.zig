@@ -8,6 +8,7 @@ const color_mod = @import("../../gfx/color.zig");
 const Rect = @import("../../geom.zig").Rect;
 
 const Canvas = render.Canvas;
+const bands = @import("../bands.zig");
 
 /// Anti-aliased rounded rectangle outline drawn inside `r`; touches only
 /// the border band, so big rectangles stay cheap.
@@ -67,28 +68,60 @@ pub fn fillEllipseAA(canvas: *Canvas, r: Rect, color: u32) void {
 /// corner, so a clipped redraw produces the same cells as a full one.
 pub fn pixelateAligned(canvas: *Canvas, r: Rect, blk: i32) void {
     const clip = Rect.intersect(r, .{ .x = 0, .y = 0, .w = canvas.w, .h = canvas.h }) orelse return;
-    var by = r.y + @divFloor(clip.y - r.y, blk) * blk;
-    while (by < clip.bottom()) : (by += blk) {
-        var bx = r.x + @divFloor(clip.x - r.x, blk) * blk;
-        while (bx < clip.right()) : (bx += blk) {
-            const cell = Rect.intersect(.{ .x = bx, .y = by, .w = blk, .h = blk }, clip) orelse continue;
-            var acc: [3]u64 = .{ 0, 0, 0 };
-            var y = cell.y;
-            while (y < cell.bottom()) : (y += 1) {
-                for (canvas.px[@intCast(y * canvas.w + cell.x)..][0..@intCast(cell.w)]) |p| {
-                    acc[0] += (p >> 16) & 0xFF;
-                    acc[1] += (p >> 8) & 0xFF;
-                    acc[2] += p & 0xFF;
+    const grid: Mosaic = .{ .canvas = canvas, .clip = clip, .r = r, .blk = blk };
+    bands.run(clip, grid, Mosaic.paint);
+}
+
+const Mosaic = struct {
+    canvas: *Canvas,
+    clip: Rect,
+    r: Rect,
+    blk: i32,
+
+    /// Assign whole cells to the band containing their first visible
+    /// row. Splitting a cell would change its average and leave a seam.
+    fn paint(self: Mosaic, band: Rect) void {
+        const blk = self.blk;
+        const clip = self.clip;
+        const canvas = self.canvas;
+        var by = self.r.y + @divFloor(band.y - self.r.y, blk) * blk;
+        if (band.y != clip.y and by < band.y) by += blk;
+        while (by < band.bottom()) : (by += blk) {
+            var bx = self.r.x + @divFloor(clip.x - self.r.x, blk) * blk;
+            while (bx < clip.right()) : (bx += blk) {
+                const cell = Rect.intersect(.{ .x = bx, .y = by, .w = blk, .h = blk }, clip) orelse continue;
+                var acc: [3]u64 = .{ 0, 0, 0 };
+                var y = cell.y;
+                while (y < cell.bottom()) : (y += 1) {
+                    for (canvas.px[@intCast(y * canvas.w + cell.x)..][0..@intCast(cell.w)]) |p| {
+                        acc[0] += (p >> 16) & 0xFF;
+                        acc[1] += (p >> 8) & 0xFF;
+                        acc[2] += p & 0xFF;
+                    }
                 }
-            }
-            const n: u64 = @intCast(cell.w * cell.h);
-            const avg: u32 = 0xFF000000 | @as(u32, @intCast(acc[0] / n)) << 16 | @as(u32, @intCast(acc[1] / n)) << 8 | @as(u32, @intCast(acc[2] / n));
-            y = cell.y;
-            while (y < cell.bottom()) : (y += 1) {
-                @memset(canvas.px[@intCast(y * canvas.w + cell.x)..][0..@intCast(cell.w)], avg);
+                const n: u64 = @intCast(cell.w * cell.h);
+                const avg: u32 = 0xFF000000 | @as(u32, @intCast(acc[0] / n)) << 16 | @as(u32, @intCast(acc[1] / n)) << 8 | @as(u32, @intCast(acc[2] / n));
+                y = cell.y;
+                while (y < cell.bottom()) : (y += 1) {
+                    @memset(canvas.px[@intCast(y * canvas.w + cell.x)..][0..@intCast(cell.w)], avg);
+                }
             }
         }
     }
+};
+
+test "splitting a clipped mosaic between cell rows keeps every average" {
+    var a: [113 * 85]u32 = undefined;
+    var rng = std.Random.DefaultPrng.init(123);
+    rng.random().bytes(std.mem.sliceAsBytes(&a));
+    var b = a;
+    var ca = Canvas.init(&a, 113, 85);
+    var cb = Canvas.init(&b, 113, 85);
+    const r: Rect = .{ .x = -3, .y = -9, .w = 107, .h = 100 };
+    pixelateAligned(&ca, r, 19);
+    const grid: Mosaic = .{ .canvas = &cb, .clip = r.clip(113, 85).?, .r = r, .blk = 19 };
+    for (0..8) |i| grid.paint(bands.bandOf(grid.clip, i, 8));
+    try std.testing.expectEqualSlices(u32, &a, &b);
 }
 
 /// Whether `c` reads as a light colour: dark text goes on it. Mid grey

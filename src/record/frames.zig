@@ -63,20 +63,23 @@ pub const Latest = struct {
     }
 
     fn allocate(self: *Latest, w: u32, h: u32) !void {
-        for (&self.bufs) |*b| {
-            b.* = try self.gpa.alloc(u32, @as(usize, w) * h);
-            @memset(b.*, 0xFF000000);
-        }
+        errdefer for (&self.bufs) |*b| {
+            self.gpa.free(b.*);
+            b.* = &.{};
+        };
+        for (&self.bufs) |*b| b.* = try self.gpa.alloc(u32, @as(usize, w) * h);
         self.height = h;
         @atomicStore(u32, &self.width, w, .release);
     }
 
-    /// The newest picture (w x h), held until the next call; null before
-    /// the first.
-    pub fn acquire(self: *Latest) ?[]const u32 {
+    /// Pin the newest picture and read its sequence under the same lock.
+    /// No new picture leaves the previous one pinned.
+    pub fn acquireNew(self: *Latest, seen: *u64) ?[]const u32 {
         self.mutex.lock();
         defer self.mutex.unlock();
+        if (self.count == seen.*) return null;
         const f = self.front orelse return null;
+        seen.* = self.count;
         self.reading = f;
         return self.bufs[f];
     }
@@ -92,12 +95,16 @@ pub const Latest = struct {
 fn copyArea(dst: []u32, w: u32, h: u32, raw: *const media.Raw, a: geom.Rect) void {
     const cw = @min(w, @as(u32, @intCast(a.w)));
     const ch = @min(h, @as(u32, @intCast(a.h)));
+    // A normal frame overwrites every pixel. Only a smaller source
+    // needs padding, including when a previously used buffer is reused.
+    if (ch < h) @memset(dst[@as(usize, ch) * w ..], 0xFF000000);
     const swap = switch (raw.format) {
         .RGBA, .RGBx => true,
         else => false,
     };
     for (0..ch) |y| {
         const src_row: [*]const u8 = raw.base + (@as(usize, @intCast(a.y)) + y) * raw.stride + @as(usize, @intCast(a.x)) * 4;
+        if (cw < w) @memset(dst[y * w + cw ..][0 .. w - cw], 0xFF000000);
         const out = dst[y * w ..][0..cw];
         const src: [*]align(1) const u32 = @ptrCast(src_row);
         if (swap) {
@@ -118,9 +125,11 @@ test "the area is cropped out and converted" {
     var px: [16]u32 = undefined;
     for (&px, 0..) |*p, i| p.* = @intCast(i);
     const raw: media.Raw = .{ .base = @ptrCast(&px), .stride = 16, .width = 4, .height = 4, .format = .BGRx, .time_ns = 5 };
-    try std.testing.expect(l.acquire() == null);
+    var seen: u64 = 0;
+    try std.testing.expect(l.acquireNew(&seen) == null);
     Latest.onVideo(&l, &raw);
-    const f = l.acquire().?;
+    const f = l.acquireNew(&seen).?;
+    try std.testing.expect(l.acquireNew(&seen) == null);
     try std.testing.expectEqualSlices(u32, &.{ 0xFF000006, 0xFF000007, 0xFF00000A, 0xFF00000B }, f);
     // the producer never writes the buffer being read
     Latest.onVideo(&l, &raw);
@@ -128,4 +137,12 @@ test "the area is cropped out and converted" {
     try std.testing.expect(l.front.? != l.reading.?);
     try std.testing.expectEqual(@as(u64, 3), l.received());
     try std.testing.expectEqual(@as(i64, 5), l.first_ns);
+}
+
+test "smaller source clears stale pixels in reused video buffers" {
+    const src = [_]u32{0xFF123456};
+    var dst: [4]u32 = @splat(0xFFFFFFFF);
+    const raw: media.Raw = .{ .base = @ptrCast(&src), .stride = 4, .width = 1, .height = 1, .format = .BGRx, .time_ns = 1 };
+    copyArea(&dst, 2, 2, &raw, .ofSize(1, 1));
+    try std.testing.expectEqualSlices(u32, &.{ 0xFF123456, 0xFF000000, 0xFF000000, 0xFF000000 }, &dst);
 }

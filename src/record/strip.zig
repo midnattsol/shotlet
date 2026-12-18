@@ -36,7 +36,7 @@ pub const Strip = struct {
         if (self.n == max) self.halve();
         if (frame % self.every != 0) return;
         const pic = self.gpa.alloc(u32, @as(usize, self.w) * self.h) catch return;
-        yuv.downscale(src, ss, sw, sh, pic, self.w, self.h);
+        preview(src, ss, sw, sh, pic, self.w, self.h);
         self.pics[self.n] = pic;
         self.index[self.n] = frame;
         self.n += 1;
@@ -79,6 +79,29 @@ pub const Strip = struct {
     }
 };
 
+/// Limit the work for a filmstrip picture to 4x4 samples per pixel.
+/// Sample the centres of equal subdivisions of the source area.
+fn preview(src: []const u32, ss: usize, sw: usize, sh: usize, dst: []u32, dw: usize, dh: usize) void {
+    if (sw <= dw * 4 or sh <= dh * 4) return yuv.downscale(src, ss, sw, sh, dst, dw, dh);
+    for (0..dh) |y| {
+        var rows: [4]usize = undefined;
+        for (&rows, 0..) |*row, j| row.* = ((8 * y + 2 * j + 1) * sh / (8 * dh)) * ss;
+        for (0..dw) |x| {
+            var rb: u32 = 0;
+            var green: u32 = 0;
+            for (0..4) |i| {
+                const col = (8 * x + 2 * i + 1) * sw / (8 * dw);
+                inline for (0..4) |j| {
+                    const c = src[rows[j] + col];
+                    rb += c & 0xFF00FF;
+                    green += c & 0xFF00;
+                }
+            }
+            dst[y * dw + x] = 0xFF000000 | (((rb + 0x80008) >> 4) & 0xFF00FF) | (((green + 0x800) >> 4) & 0xFF00);
+        }
+    }
+}
+
 test "pictures stay evenly spaced and bounded" {
     const gpa = std.testing.allocator;
     var s: Strip = .{ .gpa = gpa };
@@ -95,4 +118,15 @@ test "pictures stay evenly spaced and bounded" {
     try std.testing.expectEqual(@as(u32, 0xFF336699), j[5]);
     var buf: [512]u8 = undefined;
     try std.testing.expect(std.mem.startsWith(u8, s.indexList(&buf), "0,"));
+}
+
+test "large filmstrip samples respect row padding and average channels separately" {
+    var src: [19 * 8]u32 = @splat(0xFFFF00FF);
+    for (0..8) |y| {
+        @memset(src[y * 19 ..][0..8], if (y < 4) 0xFFFF0001 else 0xFF00FF03);
+        @memset(src[y * 19 + 8 ..][0..8], 0xFF123456);
+    }
+    var dst: [2]u32 = undefined;
+    preview(&src, 19, 16, 8, &dst, 2, 1);
+    try std.testing.expectEqualSlices(u32, &.{ 0xFF808002, 0xFF123456 }, &dst);
 }

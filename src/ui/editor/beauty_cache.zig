@@ -43,9 +43,10 @@ fn copyShot(ed: *Editor, s: Rect) ![]u32 {
     const wh: i32 = @intCast(ed.pn().height);
     for (0..sh) |yy| {
         const by = std.math.clamp(s.y + @as(i32, @intCast(yy)), 0, wh - 1);
+        const row = ed.pn().cacheRow(@intCast(by));
         for (0..sw) |xx| {
             const bx = std.math.clamp(s.x + @as(i32, @intCast(xx)), 0, ww - 1);
-            shot[yy * sw + xx] = ed.pn().viewc[@as(usize, @intCast(by)) * ed.pn().width + @as(usize, @intCast(bx))];
+            shot[yy * sw + xx] = ed.pn().viewc[row + @as(usize, @intCast(bx))];
         }
     }
     return shot;

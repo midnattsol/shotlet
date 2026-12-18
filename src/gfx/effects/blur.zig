@@ -2,6 +2,7 @@
 //! `softBlur` for looks. Pixels are 0xAARRGGBB, row-major.
 
 const std = @import("std");
+const parallel = @import("../../parallel.zig");
 const sys = @import("../../platform/api.zig").sys;
 const Rect = @import("../../geom.zig").Rect;
 const clip = Rect.clip;
@@ -61,18 +62,53 @@ pub fn softBlur(gpa: std.mem.Allocator, pixels: []u32, w: u32, h: u32, r: Rect, 
 /// Three horizontal + vertical box passes of radius `rad` over the clipped
 /// rectangle `c`, with no noise.
 pub fn boxBlur(gpa: std.mem.Allocator, pixels: []u32, w: u32, h: u32, c: Rect, rad: usize) !void {
+    const n = workers(c);
+    try passes(gpa, pixels, w, h, c, rad, n);
+}
+
+const max_workers = 8;
+
+fn workers(c: Rect) usize {
+    if (c.area() < 512 * 1024 or @min(c.w, c.h) < 64) return 1;
+    return @min(max_workers, std.Thread.getCpuCount() catch 1, @as(usize, @intCast(c.area())) / (256 * 1024));
+}
+
+/// A horizontal pass reads only its own rows, a vertical pass only
+/// its own columns. Join before changing axis so all neighbours have
+/// finished writing, including at the edges of the partitions.
+fn passes(gpa: std.mem.Allocator, pixels: []u32, w: u32, h: u32, c: Rect, rad: usize, n: usize) !void {
     const cw: usize = @intCast(c.w);
     const ch: usize = @intCast(c.h);
     const tmp = try gpa.alloc(u32, cw * ch);
     defer gpa.free(tmp);
     const sums = try gpa.alloc(u32, cw * 4);
     defer gpa.free(sums);
-    const ext = try gpa.alloc(u32, 4 * (cw + 2 * rad + 1));
+    const stride = 4 * (cw + 2 * rad + 1);
+    const ext = try gpa.alloc(u32, n * stride);
     defer gpa.free(ext);
     const inv: f32 = 1.0 / @as(f32, @floatFromInt(2 * rad + 1));
     for (0..3) |_| {
-        hPass(pixels, w, c, rad, inv, ext);
-        vPass(pixels, w, h, c, rad, inv, tmp, sums);
+        var group: parallel.Group(max_workers) = .{};
+        for (0..n) |i| {
+            const y = ch * i / n;
+            var rows = c;
+            rows.y += @intCast(y);
+            rows.h = @intCast(ch * (i + 1) / n - y);
+            const buf = ext[i * stride ..][0..stride];
+            if (i + 1 == n) hPass(pixels, w, rows, rad, inv, buf) else group.go(hPass, .{ pixels, w, rows, rad, inv, buf });
+        }
+        group.wait();
+        for (0..n) |i| {
+            const x = cw * i / n;
+            const width = cw * (i + 1) / n - x;
+            var cols = c;
+            cols.x += @intCast(x);
+            cols.w = @intCast(width);
+            const buf = tmp[x * ch ..][0 .. width * ch];
+            const acc = sums[x * 4 ..][0 .. width * 4];
+            if (i + 1 == n) vPass(pixels, w, h, cols, rad, inv, buf, acc) else group.go(vPass, .{ pixels, w, h, cols, rad, inv, buf, acc });
+        }
+        group.wait();
     }
 }
 
@@ -97,7 +133,9 @@ fn hPass(pixels: []u32, w: u32, c: Rect, rad: usize, inv: f32, ext_buf: []u32) v
         for (0..cw) |i| {
             const q = narrow(sum, inv);
             for (0..rows) |k| pixels[base + k * w + i] = q[k];
-            sum = sum + widen(.{ ext[0][i + win], ext[1][i + win], ext[2][i + win], ext[3][i + win] }) -
+            // The outgoing sample is part of sum. Even before removing
+            // it, (2 * max_blur_radius + 2) * 255 fits in each u32 lane.
+            sum = sum +% widen(.{ ext[0][i + win], ext[1][i + win], ext[2][i + win], ext[3][i + win] }) -%
                 widen(.{ ext[0][i], ext[1][i], ext[2][i], ext[3][i] });
         }
     }
@@ -164,7 +202,7 @@ inline fn slideRow(out: []u8, sums: []u32, ab: []const u8, sb: []const u8, inv: 
         out[i..][0..L].* = quantize(s, inv);
         const av: VB = ab[i..][0..L].*;
         const sv: VB = sb[i..][0..L].*;
-        sums[i..][0..L].* = s + @as(VS, av) - @as(VS, sv);
+        sums[i..][0..L].* = s +% @as(VS, av) -% @as(VS, sv);
     }
     while (i < lanes) : (i += 1) {
         out[i] = @intFromFloat((@as(f32, @floatFromInt(sums[i])) + 0.5) * inv);
@@ -188,6 +226,19 @@ fn noiseKey() u32 {
 /// the blur rectangle `r`.
 fn addNoise(pixels: []u32, w: u32, c: Rect, r: Rect) void {
     const key = noiseKey();
+    const n = workers(c);
+    var group: parallel.Group(max_workers) = .{};
+    for (0..n) |i| {
+        const height: usize = @intCast(c.h);
+        var rows = c;
+        rows.y += @intCast(height * i / n);
+        rows.h = @intCast(height * (i + 1) / n - height * i / n);
+        if (i + 1 == n) noiseRows(pixels, w, rows, r, key) else group.go(noiseRows, .{ pixels, w, rows, r, key });
+    }
+    group.wait();
+}
+
+fn noiseRows(pixels: []u32, w: u32, c: Rect, r: Rect, key: u32) void {
     const V = @Vector(4, u8);
     var y: u32 = @intCast(c.y);
     while (y < @as(u32, @intCast(c.y + c.h))) : (y += 1) {
@@ -219,4 +270,17 @@ inline fn noiseHash(ux: u32, uy: u32, key: u32) u32 {
     st *%= 0xC2B2AE35;
     st ^= st >> 16;
     return st;
+}
+
+test "striped blur is byte-identical across worker boundaries and clipped edges" {
+    const gpa = std.testing.allocator;
+    var a: [113 * 85]u32 = undefined;
+    var rng = std.Random.DefaultPrng.init(42);
+    rng.random().bytes(std.mem.sliceAsBytes(&a));
+    var b = a;
+    for ([_]Rect{ .ofSize(113, 85), .{ .x = 6, .y = 7, .w = 89, .h = 67 } }) |r| {
+        try passes(gpa, &a, 113, 85, r, 13, 1);
+        try passes(gpa, &b, 113, 85, r, 13, 5);
+        try std.testing.expectEqualSlices(u32, &a, &b);
+    }
 }

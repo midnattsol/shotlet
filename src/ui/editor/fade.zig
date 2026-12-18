@@ -63,7 +63,10 @@ pub fn enterLevel(ed: *Editor) ?u32 {
 pub fn blendIn(ed: *Editor, px: []u32, k: u32) void {
     const p = ed.pn();
     if (p.viewc.len != px.len) return;
-    mixBands(px, p.viewc, px, k, p.width);
+    const start = p.cacheRow(0);
+    const n = px.len - start;
+    mixBands(px[0..n], p.viewc[start..], px[0..n], k, p.width);
+    if (start != 0) mixBands(px[n..], p.viewc[0..start], px[n..], k, p.width);
 }
 
 /// `dst` = `a` turning into `b` as `k` goes to 256, rows `w` wide: a
@@ -115,7 +118,13 @@ const Frames = struct {
     /// The capture without annotations as pane `p` shows it: its view
     /// when nothing is drawn, else resampled anew, in bands.
     fn plainView(ed: *const Editor, p: *const editor.Pane, dst: []u32) void {
-        if (ed.doc.shapes.items.len == 0 and p.viewc.len == dst.len and !p.view_stale) return @memcpy(dst, p.viewc);
+        if (ed.doc.shapes.items.len == 0 and p.viewc.len == dst.len and !p.view_stale) {
+            const start = p.cacheRow(0);
+            const n = dst.len - start;
+            @memcpy(dst[0..n], p.viewc[start..]);
+            @memcpy(dst[n..], p.viewc[0..start]);
+            return;
+        }
         const Ctx = struct {
             ed: *const Editor,
             p: *const editor.Pane,

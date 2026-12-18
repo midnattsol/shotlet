@@ -4,6 +4,7 @@
 //! to force quit a window that does not answer for a few seconds).
 
 const std = @import("std");
+pub const Worker = @import("../../sync.zig").Worker;
 
 fn Result(comptime func: anytype) type {
     return @typeInfo(@TypeOf(func)).@"fn".return_type.?;
@@ -16,29 +17,28 @@ pub fn run(pump: anytype, comptime func: anytype, args: std.meta.ArgsTuple(@Type
     const Job = struct {
         args: @TypeOf(args),
         out: Result(func) = undefined,
-        done: std.atomic.Value(bool) = .init(false),
 
         fn work(self: *@This()) void {
             self.out = @call(.auto, func, self.args);
-            self.done.store(true, .release);
         }
     };
     var job: Job = .{ .args = args };
-    const t = std.Thread.spawn(.{}, Job.work, .{&job}) catch return @call(.auto, func, args);
+    pump.worker.submit(Job.work, &job);
     var pumping = true;
-    while (!job.done.load(.acquire)) {
+    while (!pump.worker.ready()) {
         if (pumping) {
             pump.pump(5) catch {
                 pumping = false;
             };
-        } else std.Thread.yield() catch {};
+        } else pump.worker.join();
     }
-    t.join();
+
     return job.out;
 }
 
 test "the work runs beside the pump, which keeps being called" {
     const Pump = struct {
+        worker: Worker = .{},
         calls: std.atomic.Value(u32) = .init(0),
         fn pump(self: *@This(), ms: i32) !void {
             _ = ms;
@@ -53,6 +53,7 @@ test "the work runs beside the pump, which keeps being called" {
         }
     };
     var p: Pump = .{};
+    defer p.worker.deinit();
     try std.testing.expectEqual(@as(u32, 42), try run(&p, Work.slow, .{ &p, 21 }));
     try std.testing.expect(p.calls.load(.monotonic) >= 3);
 }

@@ -69,6 +69,7 @@ pub fn onResize(ed: *Editor, idx: u8, w: u32, h: u32) !void {
     if (idx == 0) applyPresetSelection(ed);
     // made whole right before its first frame (preparePane)
     p.view_stale = true;
+    p.cached_y = null;
     for (&p.pending) |*q| {
         q.len = 0;
         q.add(ed.screenRect());
@@ -98,7 +99,15 @@ pub fn fillPane(ed: *const Editor, p: *Pane) !void {
     if (p.viewc.len == 0) try allocPane(ed, p);
     if (!p.view_stale) return;
     p.view_stale = false;
-    viewBands(ed, p, .ofSize(p.width, p.height));
+    var region = Rect.ofSize(p.width, p.height);
+    if (p.cached_y) |old_y| {
+        p.cached_y = null;
+        const dy = p.view.off_y - old_y;
+        if (dy == 0) return;
+        if (@abs(dy) < p.height) region = shiftRows(p, dy);
+    }
+    if (region.h == p.height) p.first_row = 0;
+    viewBands(ed, p, region);
     p.bcache_valid = false;
 }
 
@@ -153,6 +162,7 @@ fn allocPane(ed: *const Editor, p: *Pane) !void {
     p.stroke_mask = try editor.Pane.zeroed.alloc(u8, n);
     p.live_cov = try editor.Pane.zeroed.alloc(u8, n);
     p.view_stale = true;
+    p.cached_y = null;
 }
 
 /// Dev: the selection presetSelection asked for, once the first pane
@@ -171,12 +181,28 @@ pub fn scrollTall(ed: *Editor, notches: i32) !void {
     const before = ed.tall_scroll;
     ed.tall_scroll = tall_view.clampScroll(ed.img.width, ed.img.height, ed.screenRect(), ed.tall_scroll + notches * ed.sc(80));
     if (ed.tall_scroll == before) return;
-    for (ed.panes[0..ed.n_panes], 0..) |p, i| if (p.alive) try onResize(ed, @intCast(i), p.width, p.height);
+    for (ed.panes[0..ed.n_panes], 0..) |*p, i| {
+        if (!p.alive) continue;
+        const old = p.view;
+        const origin = if (p.view_stale) p.cached_y else old.off_y;
+        try onResize(ed, @intCast(i), p.width, p.height);
+        if (p.viewc.len != 0 and p.view.scale == old.scale and p.view.off_x == old.off_x)
+            p.cached_y = origin;
+    }
+}
+
+/// A vertical translation preserves both resampled rows and their dim copies.
+fn shiftRows(p: *Pane, dy: i32) Rect {
+    const rows = @abs(dy);
+    p.first_row = @intCast(@mod(@as(i64, p.first_row) - dy, p.height));
+    return .{ .x = 0, .y = if (dy < 0) @intCast(p.height - rows) else 0, .w = @intCast(p.width), .h = @intCast(rows) };
 }
 
 /// Re-render `b` (buffer pixels) of the view caches from the layer.
 pub fn refreshView(ed: *Editor, b: Rect) void {
     const r = Rect.intersect(b, ed.screenRect()) orelse return;
+    // An edit before the next frame invalidates the old scroll rows.
+    ed.pn().cached_y = null;
     viewBands(ed, ed.pn(), r);
     ed.pn().content_dirty.add(r);
     ed.pn().gen +%= 1;
@@ -195,16 +221,32 @@ fn viewBands(ed: *const Editor, pane: *const Pane, r: Rect) void {
         fn band(c: @This(), b: Rect) void {
             const e = c.ed;
             const p = c.p;
-            view_mod.resample(e.layerPixels(), e.img.width, e.img.height, p.view, p.viewc, p.width, p.height, b);
-            const w: usize = p.width;
+            // Split at the wrap point and translate both the destination
+            // and the view, preserving the original sampling coordinates.
+            var part = b;
+            var view = p.view;
+            const split: i32 = @intCast(p.height - p.first_row);
+            if (b.y < split) {
+                part.h = @min(b.bottom(), split) - b.y;
+                part.y += @intCast(p.first_row);
+                view.off_y += @intCast(p.first_row);
+                view_mod.resample(e.layerPixels(), e.img.width, e.img.height, view, p.viewc, p.width, p.height, part);
+            }
+            if (b.bottom() > split) {
+                part.y = @max(b.y, split) - split;
+                part.h = b.bottom() - split - part.y;
+                view.off_y = p.view.off_y - split;
+                view_mod.resample(e.layerPixels(), e.img.width, e.img.height, view, p.viewc, p.width, p.height, part);
+            }
             var y: usize = @intCast(b.y);
             while (y < @as(usize, @intCast(b.bottom()))) : (y += 1) {
-                const off = y * w + @as(usize, @intCast(b.x));
+                const off = p.cacheRow(@intCast(y)) + @as(usize, @intCast(b.x));
                 dimRow(p.viewc[off..][0..@intCast(b.w)], p.viewc_dim[off..][0..@intCast(b.w)], e.dim_keep);
             }
         }
     };
-    bands.run(r, Ctx{ .ed = ed, .p = pane }, Ctx.band);
+    const taps = pane.view.taps();
+    bands.runWeighted(r, taps * taps, Ctx{ .ed = ed, .p = pane }, Ctx.band);
 }
 
 /// Re-render image rect `r` on every pane.
@@ -355,4 +397,45 @@ test "a selection dragged a little repaints the strips that changed, not the are
     ed.beautify.enabled = true;
     selChanged(&ed, old);
     try std.testing.expect(ed.panes[0].content_dirty.area() >= 400 * 400);
+}
+
+test "scroll preserves both caches and exposes the correct edge" {
+    var p: Pane = .{ .width = 2, .height = 4 };
+    try std.testing.expectEqual(Rect{ .x = 0, .y = 3, .w = 2, .h = 1 }, shiftRows(&p, -1));
+    try std.testing.expectEqual(2, p.cacheRow(0));
+    try std.testing.expectEqual(0, p.cacheRow(3));
+    try std.testing.expectEqual(Rect.ofSize(2, 2), shiftRows(&p, 2));
+    try std.testing.expectEqual(6, p.cacheRow(0));
+    try std.testing.expectEqual(0, p.cacheRow(1));
+}
+
+test "scrolling and editing across a cache wrap match a fresh view at fractional scale" {
+    var pixels: [32 * 60]u32 = undefined;
+    for (&pixels, 0..) |*px, i| px.* = 0xFF000000 | (@as(u32, @intCast(i)) *% 0x12451);
+    const img: png.Image = .{ .width = 32, .height = 60, .pixels = &pixels };
+    var ed = Editor.init(std.testing.allocator, undefined, &img);
+    defer ed.doc.deinit();
+    var view: [19 * 11]u32 = undefined;
+    var dim: [19 * 11]u32 = undefined;
+    var p: Pane = .{ .alive = true, .width = 19, .height = 11, .viewc = &view, .viewc_dim = &dim, .view = .{ .scale = 0.64, .off_y = 1 }, .view_stale = true };
+    try fillPane(&ed, &p);
+    for ([_]i32{ -5, -8, 4, 7, -13, 1 }) |dy| {
+        p.cached_y = p.view.off_y;
+        p.view.off_y += dy;
+        p.view_stale = true;
+        try fillPane(&ed, &p);
+        var expected: [19 * 11]u32 = undefined;
+        var dark: [19 * 11]u32 = undefined;
+        const full = Rect.ofSize(19, 11);
+        view_mod.resample(&pixels, 32, 60, p.view, &expected, 19, 11, full);
+        dimRow(&expected, &dark, ed.dim_keep);
+        for (0..11) |y| {
+            const row = p.cacheRow(@intCast(y));
+            try std.testing.expectEqualSlices(u32, expected[y * 19 ..][0..19], view[row..][0..19]);
+            try std.testing.expectEqualSlices(u32, dark[y * 19 ..][0..19], dim[row..][0..19]);
+        }
+        @memset(&view, 0);
+        viewBands(&ed, &p, full);
+        for (0..11) |y| try std.testing.expectEqualSlices(u32, expected[y * 19 ..][0..19], view[p.cacheRow(@intCast(y))..][0..19]);
+    }
 }

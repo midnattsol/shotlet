@@ -78,6 +78,9 @@ touched.
 ```sh
 zig build e2e                        # GNOME, everything
 zig build e2e -- quick pin           # only these
+zig build e2e -Doptimize=safe -- perf-tools  # compare 4K annotation frame times
+zig build e2e -Doptimize=safe -- rec-motion  # measure changes per second in decoded 4K video
+zig build e2e -Doptimize=safe -- rec-motion-hd perf-scroll  # 1080p video and tall images
 zig build e2e-container              # sway, labwc and KWin (Docker or Podman)
 zig build e2e-container -- sway:pin  # only this
 tools/e2e.sh --list                  # what there is (also tools/container/run.sh)

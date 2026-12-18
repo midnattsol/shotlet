@@ -242,11 +242,22 @@ pub const Stitcher = struct {
     }
 
     pub fn push(self: *Stitcher, f: Frame) !Push {
+        return self.pushFrame(f, null);
+    }
+
+    /// The caller can give us the frame allocation in exchange for the
+    /// previous one. Only an accepted frame changes hands.
+    pub fn pushOwned(self: *Stitcher, pixels: *[]u32, width: u32, height: u32) !Push {
+        return self.pushFrame(.{ .pixels = pixels.*, .width = width, .height = height }, pixels);
+    }
+
+    fn pushFrame(self: *Stitcher, f: Frame, owned: ?*[]u32) !Push {
         if (f.width != self.width or f.height != self.height) return error.FrameSizeChanged;
         if (self.totalHeight() >= self.max_height) return .full;
         if (std.mem.eql(u32, self.prev, f.pixels[0..self.prev.len])) return .unchanged;
         const cols = try self.columnsOf(f);
-        rowHashes(self.prevFrame(), cols.match, self.prev_hash);
+        // Once the columns are fixed the last accepted hashes are reusable.
+        if (self.cols == null) rowHashes(self.prevFrame(), cols.match, self.prev_hash);
         rowHashes(f, cols.match, self.cur_hash);
         const moved = staticBands(self.prev_hash, self.cur_hash);
         if (moved.top == 0 and moved.bottom == 0 and std.mem.eql(u64, self.prev_hash, self.cur_hash)) return .unchanged;
@@ -261,7 +272,10 @@ pub const Stitcher = struct {
         const add = @min(d, room);
         try self.appendRows(f, self.height - b.bottom - d, add);
         self.last_step = d;
-        @memcpy(self.prev, f.pixels[0..self.prev.len]);
+        std.mem.swap([]u64, &self.prev_hash, &self.cur_hash);
+        if (owned) |pixels| {
+            std.mem.swap([]u32, &self.prev, pixels);
+        } else @memcpy(self.prev, f.pixels[0..self.prev.len]);
         return if (add < d or add == room) .full else .{ .appended = d };
     }
 
@@ -391,9 +405,11 @@ fn stitchPage(p: Page, step: u32) !void {
     const end = p.len - p.body();
     while (off < end) {
         off = @min(end, off + step);
-        const f = try p.frame(off);
+        var f = try p.frame(off);
         defer testing.allocator.free(f);
-        const r = try st.push(.{ .pixels = f, .width = p.w, .height = p.view_h });
+        const old = st.prev.ptr;
+        const r = try st.pushOwned(&f, p.w, p.view_h);
+        try testing.expect(f.ptr == old);
         try testing.expect(r == .appended);
     }
     // at the end of the page nothing moves any more

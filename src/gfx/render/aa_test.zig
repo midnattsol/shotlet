@@ -134,3 +134,33 @@ test "anti-aliased primitives match their bounding-box references" {
         }
     }
 }
+
+test "single segments match full coverage scans with and without a mask" {
+    const stroke = @import("stroke.zig");
+    const Point = struct { x: i32, y: i32 };
+    var rng = std.Random.DefaultPrng.init(786);
+    const rand = rng.random();
+    for (0..100) |i| {
+        var pts: [2]Point = undefined;
+        for (&pts) |*p| p.* = .{ .x = rand.intRangeAtMost(i32, -60, 120), .y = rand.intRangeAtMost(i32, -35, 75) };
+        if (i % 7 == 0) pts[0].y = pts[1].y;
+        if (i % 9 == 0) pts[0].x = pts[1].x;
+        const half = 0.5 + rand.float(f64) * 9;
+        var a: [64 * 40]u32 = @splat(0xFF123456);
+        var b = a;
+        var mask: [a.len]u8 = @splat(0);
+        var ca = Canvas.init(&a, 64, 40);
+        var cb = Canvas.init(&b, 64, 40);
+        if (i % 2 == 0) ca.mask = &mask;
+        const color = 0xAABC3456;
+        ca.strokePolylineAA(&pts, half * 2, color);
+        for (0..a.len) |j| {
+            const x: i32 = @intCast(j % 64);
+            const y: i32 = @intCast(j / 64);
+            const dist = stroke.polylineDist(@as(f64, @floatFromInt(x)) + 0.5, @as(f64, @floatFromInt(y)) + 0.5, &pts, half);
+            const cov = std.math.clamp(half - dist + 0.5, 0, 1);
+            cb.blendCov(x, y, color, if (ca.mask.len == 0) cov else @floor(cov * 255) / 255);
+        }
+        try std.testing.expectEqualSlices(u32, &b, &a);
+    }
+}

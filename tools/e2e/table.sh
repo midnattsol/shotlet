@@ -80,7 +80,11 @@ perms               | 1600x900           | nothumb                | shotlet perm
 perms-shell         | 1600x900           | nothumb ext            | captures through the extension store no permission
 gnome-install       | 1600x900           | nothumb                | gnome-integration install loads at the next login and finishes the setup
 perf-owner          | 3456x2160 3840x2160 | ext manual            | frame times of each surface on two 4K monitors at 2 and 1.5 (a report)
+perf-tools          | 3840x2160          | manual nothumb         | 4K editor frame times during the same drag with six annotation tools
+perf-scroll         | 3840x2160          | manual nothumb         | 4K editor frame times scrolling tall images at native size and scaled
 rec-bench           | 1600x900           | ext manual             | CPU, memory and size of 10 s recordings per encoder (a report)
+rec-motion          | 3840x2160          | ext manual nothumb     | changes per second in decoded 4K video of a moving frame counter
+rec-motion-hd       | 1920x1080          | ext manual nothumb     | changes per second in decoded 1080p video of a moving frame counter
 EOF_TABLE
 }
 

@@ -69,9 +69,12 @@ rec_thumbnail() {
     check "  ... and the history keeps it" eval 'ls "$XDG_STATE_HOME"/shotlet/history/*/video >/dev/null'
     sleep 1
     shot 0 thumbnail
-    drv move 0 150 790 && drv sleep 300 && drv move 0 156 789 && drv sleep 400
+    local x y
+    read -r x y <<<"$(card_point 120 75)"
+    drv move 0 "$x" "$y" && drv sleep 300 && drv move 0 "$((x+6))" "$y" && drv sleep 400
     shot 0 thumbnail-hover
-    click 0 100 841
+    read -r x y <<<"$(card_point 60 23)"
+    click 0 "$x" "$y"
     sleep 0.5
     types=$(timeout 5 wl-paste -l 2>/dev/null | tr '\n' ' ')
     check "  ... whose Copy offers the file ($types)" eval '[[ "$types" == *text/uri-list* && "$types" == *video/mp4* ]]'
@@ -285,4 +288,38 @@ bench() { # bench LABEL ENV... -- ARGS...
     cpu=$(awk '{ printf "%.1f", ($1 + $2) * 100 / 10 }' "$OUT/time-$label.txt")
     echo "  bench $label: $(grep -o "[0-9]*x[0-9]* at [0-9]* fps, .*" "$out" | head -1); cpu ${cpu}% of a core over 10 s; $(stat -c %s "$f" 2>/dev/null) bytes; wall ${t} ms"
     check "bench $label recorded" test -s "$f"
+}
+
+# Report actual changes in the decoded video. A constant 60 fps stream
+# can still contain many repeats. The rate depends on the compositor too.
+scenario_rec_motion_hd() { scenario_rec_motion; }
+scenario_rec_motion() {
+    require_pygtk || return
+    require ffprobe ffmpeg || return
+    drv_ready Meta-0
+    "$PYGTK" "$ROOT/tools/e2e/frametarget.py" >"$OUT/target.log" 2>&1 &
+    local target=$! f
+    sleep 1
+    run_shotlet motion record --full --seconds 5 --no-countdown --no-control --fps 60
+    wait_exit 45 || fail "recording timed out"
+    kill "$target" 2>/dev/null
+    f=$(saved_file)
+    [ -s "$f" ] || { fail "no video"; return; }
+    check "video size matches the monitor" eq "$(probe "$f" stream=width,height)" "${S_MONS/x/,}"
+    grep 'at 60 fps' "$SHOT_LOG" | sed 's/^/  /'
+    # Sample the centre of each bar and threshold away compression noise.
+    ffmpeg -v error -y -i "$f" -vf 'crop=320:8,scale=8:1:flags=neighbor,format=gray' \
+        -fps_mode passthrough -f rawvideo "$OUT/bars" || { fail "decode"; return; }
+    "$PYGTK" - "$OUT/bars" "$(duration_ms "$f")" <<'PY' || { fail "no motion"; return; }
+import sys
+from pathlib import Path
+
+data = Path(sys.argv[1]).read_bytes()
+frames = [tuple(x > 128 for x in data[i:i+8]) for i in range(0, len(data), 8)]
+changes = sum(a != b for a, b in zip(frames, frames[1:]))
+rate = changes * 1000 / int(sys.argv[2])
+print(f"  {len(frames)} frames, {changes} changes, {rate:.1f} changes/s")
+sys.exit(changes < 2)
+PY
+    pass "decoded counter advances"
 }

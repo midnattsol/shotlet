@@ -125,6 +125,10 @@ pub const Pane = struct {
     /// viewc is to be made whole before the next frame (the surface was
     /// sized: a second size before it draws costs nothing)
     view_stale: bool = false,
+    /// Vertical origin of reusable rows while wheel events accumulate.
+    cached_y: ?i32 = null,
+    /// Both view caches are circular in Y. Screen row zero starts here.
+    first_row: u32 = 0,
     stroke_mask: []u8 = &.{}, // scratch for Canvas strokes
     /// coverage of the freehand stroke being drawn, buffer-sized
     live_cov: []u8 = &.{},
@@ -134,6 +138,7 @@ pub const Pane = struct {
     bcache_rect: Rect = Rect.empty,
     bcache_valid: bool = false,
     /// per back buffer: what changed since it was last drawn
+    spots: [2]?@import("../tools/spotlight.zig").Preview = .{ null, null },
     pending: [2]RectList = .{ .{}, .{} },
     content_dirty: RectList = .{},
     overlays: RectList = .{},
@@ -145,6 +150,11 @@ pub const Pane = struct {
     /// bumped whenever what composeRegion paints may have changed, so the
     /// backdrops know when to look again
     gen: u64 = 1,
+
+    pub fn cacheRow(self: *const Pane, y: u32) usize {
+        const row = self.first_row + y;
+        return @as(usize, if (row >= self.height) row - self.height else row) * self.width;
+    }
 
     pub fn release(self: *Pane, gpa: std.mem.Allocator) void {
         gpa.free(self.viewc);

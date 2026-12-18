@@ -78,7 +78,7 @@ pub const View = struct {
     }
 
     /// Supersamples per axis when shrinking, so thin strokes don't vanish.
-    fn taps(self: View) u32 {
+    pub fn taps(self: View) u32 {
         if (self.scale >= 1.0) return 1;
         return @min(4, @as(u32, @intFromFloat(@ceil(1.0 / self.scale - 1e-9))));
     }

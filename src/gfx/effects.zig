@@ -24,6 +24,7 @@ const boxBlur = blur_.boxBlur;
 
 // keep the moved tests reachable from the test root
 comptime {
+    _ = blur_;
     _ = @import("effects/reference_test.zig");
     _ = @import("effects/composite.zig");
 }

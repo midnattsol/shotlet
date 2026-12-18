@@ -36,7 +36,9 @@ const MAX_MS = 5 * 60 * 1000;
 const MIN_STEP_MS = 40;
 const MAX_CLICKS = 10;
 // time for the app to scroll and paint before the frame is taken
-const SETTLE_MS = 160;
+const SETTLE_MS = 120;
+const FIRST_CHECK_MS = 64;
+const QUIET_MS = 40;
 // strips of the region: about this many pixels each (shoot.js): a region
 // is the one thing encoding, so finer than a capture of every monitor
 const PIXELS_PER_PIECE = 400 * 1000;
@@ -78,7 +80,7 @@ export class ScrollSessions {
         const id = GLib.uuid_string_random().replace(/-/g, '').slice(0, 16);
         const scale = global.display.get_monitor_scale(monitor.index);
         const pieces = strips({x, y, w, h, scale}, PIXELS_PER_PIECE);
-        const s = {id, sender, x, y, w, h, pieces, n: 0, last: 0, dev: null, pointer: null, born: monotonicMs()};
+        const s = {id, sender, x, y, w, h, pieces, n: 0, steps: 0, settleTime: 0, last: 0, dev: null, pointer: null, born: monotonicMs()};
         if (auto) {
             const seat = Clutter.get_default_backend().get_default_seat();
             s.dev = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
@@ -121,11 +123,48 @@ export class ScrollSessions {
             throw new CallError('Failed', 'the scrolling capture ended');
         if (clicks > 0 && s.dev) {
             this._wheel(s, Math.min(clicks, MAX_CLICKS));
-            await wait(SETTLE_MS);
+            const start = monotonicMs();
+            await this._settled(s);
+            s.steps++;
+            s.settleTime += monotonicMs() - start;
         }
         if (this._session !== s)
             throw new CallError('Failed', 'the scrolling capture ended');
         return this._grab(s);
+    }
+
+    // Watch only the window under the wheel. The HUD, a blinking
+    // cursor elsewhere or a busy desktop must not keep restarting the
+    // quiet period. With no damage signal keep the original deadline.
+    async _settled(s) {
+        const x = s.x + s.w / 2;
+        const y = s.y + s.h / 2;
+        const hud = new Set(this._hudWindows());
+        const actor = global.get_window_actors().reverse().find(a => {
+            const w = a.meta_window;
+            if (!a.visible || !w || hud.has(w) || !w.showing_on_its_workspace())
+                return false;
+            const r = w.get_frame_rect();
+            return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+        });
+        if (!actor)
+            return wait(SETTLE_MS);
+        let last = null;
+        const deadline = monotonicMs() + SETTLE_MS;
+        const id = actor.connect('damaged', () => { last = monotonicMs(); });
+        try {
+            await wait(FIRST_CHECK_MS);
+            while (this._session === s) {
+                const now = monotonicMs();
+                const until = last === null ? deadline : Math.min(deadline, last + QUIET_MS);
+                if (now >= until)
+                    break;
+                await wait(until - now);
+            }
+        } finally {
+            if (!actor.is_destroyed())
+                actor.disconnect(id);
+        }
     }
 
     _wheel(s, clicks) {
@@ -192,6 +231,7 @@ export class ScrollSessions {
             s.dev = null;
             System.gc();
         }
-        console.log(`Shotlet: scrolling capture ended after ${s.n} frames`);
+        const timing = s.steps ? `, average wheel wait ${Math.round(s.settleTime / s.steps)} ms` : '';
+        console.log(`Shotlet: scrolling capture ended after ${s.n} frames${timing}`);
     }
 }

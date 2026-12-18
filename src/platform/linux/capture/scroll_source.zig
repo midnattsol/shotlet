@@ -56,7 +56,7 @@ fn shellFrame(gpa: std.mem.Allocator, env: env_mod.Env, session: *shell1.Scroll,
 fn directFrame(gpa: std.mem.Allocator, env: env_mod.Env, bus: *dbus.Connection, region: geom.Rect, logical: geom.Rect, wheel: ?*inject.Wheel, clicks: i32) !png.Image {
     if (wheel) |w| if (clicks > 0) {
         try w.scroll(logical.x + @divTrunc(logical.w, 2), logical.y + @divTrunc(logical.h, 2), clicks);
-        sys.sleepMs(160);
+        sys.sleepMs(120);
     };
     var cap = switch (try direct.captureAll(gpa, env.runtime_dir, env.session.display, bus)) {
         .captured => |c| c.cap,

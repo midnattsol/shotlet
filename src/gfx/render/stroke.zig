@@ -10,14 +10,20 @@ const span = @import("pixel.zig").span;
 pub fn strokePolylineAA(c: *Canvas, pts: anytype, width: f64, color: u32) void {
     if (pts.len == 0 or !(width > 0)) return;
     const half = @min(@max(0.5, width / 2.0), 1e6);
-    if (c.mask.len >= @as(usize, @intCast(c.w * c.h))) {
+    const masked = c.mask.len >= @as(usize, @intCast(c.w * c.h));
+    // A single capsule cannot overlap itself. Keep the masked path's
+    // coverage rounding, but never scan or clear a screen-sized mask.
+    if (pts.len <= 2) {
+        return rasterSegment(c, pts[0], pts[pts.len - 1], half, null, color, masked);
+    }
+    if (masked) {
         strokeMasked(c, pts, half, color);
         return;
     }
     strokeBBox(c, pts, half, color);
 }
 
-/// Fallback without a mask: O(bbox * segments); fine for short 2-point
+/// Fallback for unmasked polylines: O(bbox * segments), intended for short
 /// strokes.
 fn strokeBBox(c: *Canvas, pts: anytype, half: f64, color: u32) void {
     var minx: f64 = std.math.floatMax(f64);
@@ -82,14 +88,14 @@ fn strokeMasked(c: *Canvas, pts: anytype, half: f64, color: u32) void {
     var i: usize = 0;
     while (i < n_segs) : (i += 1) {
         const b = if (pts.len == 1) pts[0] else pts[i + 1];
-        rasterSegment(c, pts[i], b, half, &box);
+        rasterSegment(c, pts[i], b, half, &box, null, true);
     }
     if (box.x1 < box.x0) return;
     blendMask(c, box, color);
 }
 
 /// Max-accumulate the coverage of the capsule a-b into the mask.
-fn rasterSegment(c: *Canvas, a: anytype, b: anytype, half: f64, box: *Box) void {
+fn rasterSegment(c: *Canvas, a: anytype, b: anytype, half: f64, box: ?*Box, direct: ?u32, quantize: bool) void {
     const wu: usize = @intCast(c.w);
     const ext = half + 1.5;
     const ax: f64 = @floatFromInt(a.x);
@@ -98,17 +104,28 @@ fn rasterSegment(c: *Canvas, a: anytype, b: anytype, half: f64, box: *Box) void 
     const by: f64 = @floatFromInt(b.y);
     const xs = span(@min(ax, bx) - ext, @max(ax, bx) + ext, c.w) orelse return;
     const ys = span(@min(ay, by) - ext, @max(ay, by) + ext, c.h) orelse return;
-    box.include(xs, ys);
+    if (box) |bounds| bounds.include(xs, ys);
+    // For this row the closest point on the segment must lie within
+    // half + 0.5 vertically. Project that interval onto x and pad it
+    // horizontally by the same radius, including the round end caps.
+    const slope = if (ay == by) 0 else (bx - ax) / (by - ay);
+    const reach = ext * (1 + @abs(slope));
     var y = ys[0];
     while (y <= ys[1]) : (y += 1) {
         const py = @as(f64, @floatFromInt(y)) + 0.5;
-        var x = xs[0];
-        while (x <= xs[1]) : (x += 1) {
+        const mid = ax + (py - ay) * slope;
+        const row = if (ay == by) xs else span(mid - reach, mid + reach, c.w) orelse continue;
+        var x = @max(xs[0], row[0]);
+        while (x <= @min(xs[1], row[1])) : (x += 1) {
             const px = @as(f64, @floatFromInt(x)) + 0.5;
             const d = segDist(px, py, a, b);
             const cov = @max(0.0, @min(1.0, half - d + 0.5));
             if (cov <= 0.003) continue;
             const cv: u8 = @intFromFloat(cov * 255.0);
+            if (direct) |color| {
+                c.blendCov(x, y, color, if (quantize) @as(f64, @floatFromInt(cv)) / 255.0 else cov);
+                continue;
+            }
             const idx = @as(usize, @intCast(y)) * wu + @as(usize, @intCast(x));
             if (cv > c.mask[idx]) c.mask[idx] = cv;
         }

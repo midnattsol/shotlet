@@ -74,7 +74,8 @@ fn record(gpa: std.mem.Allocator, env: Env, a: cli.Args, set: settings_mod.Setti
     };
     media.watchStop(&bus) catch {};
     const outcome = loop(&rec, &bus, &server, if (ctl) |*c| c else null, a.seconds);
-    if (rec.engine.failed()) |err| report.failed(env, "The recording stopped early", err);
+    // finish joins the encoder and returns its error. Report it once.
+    const stopped_early = rec.engine.failed() != null;
     if (ctl) |*c| c.close();
     ctl = null;
     switch (outcome) {
@@ -82,7 +83,7 @@ fn record(gpa: std.mem.Allocator, env: Env, a: cli.Args, set: settings_mod.Setti
         .stop => {
             const kept = rec.finish(&cfg) catch |err| {
                 log.warn("could not finish: {t}", .{err});
-                report.failed(env, "The recording couldn\u{2019}t be saved", err);
+                report.failed(env, if (stopped_early) "The recording stopped early" else "The recording couldn\u{2019}t be saved", err);
                 return report.Reported;
             };
             if (kept) |k| if (cfg.showsThumbnail(true)) showThumbnail(env, &k);

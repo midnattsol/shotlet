@@ -46,6 +46,7 @@ pub const Session = struct {
     max_height: u32,
     src: ?platform_capture.ScrollSource = null,
     st: ?stitch.Stitcher = null,
+    worker: offload.Worker = .{},
     watch: stop.Watch,
     /// wheel notches per step, from how far a notch moved (pace.zig)
     pace: pace_mod.Pace = .{},
@@ -70,6 +71,7 @@ pub const Session = struct {
     }
 
     pub fn deinit(self: *Session) void {
+        self.worker.deinit();
         if (self.src) |*s| s.deinit();
         self.src = null;
     }
@@ -126,9 +128,9 @@ pub const Session = struct {
 
     /// Stitch frame `f` in on a worker thread; the control's preview is
     /// due when the image grew.
-    fn push(self: *Session, f: png.Image) !stitch.Push {
+    fn push(self: *Session, f: *png.Image) !stitch.Push {
         self.preview_due = false;
-        const r = try offload.run(self, stitch.Stitcher.push, .{ &self.st.?, frameOf(f) });
+        const r = try offload.run(self, stitch.Stitcher.pushOwned, .{ &self.st.?, &f.pixels, f.width, f.height });
         self.preview_due = r == .appended or r == .full;
         return r;
     }
@@ -195,7 +197,7 @@ pub const Session = struct {
         self.preview_due = true;
         self.showRunning();
         _ = (try self.until()) orelse return null;
-        const out = try self.st.?.result();
+        const out = try offload.run(self, stitch.Stitcher.result, .{&self.st.?});
         log.info("{d}x{d}", .{ out.width, out.height });
         return .{ .width = out.width, .height = out.height, .pixels = @constCast(out.pixels) };
     }
@@ -297,7 +299,7 @@ pub const Session = struct {
         };
         defer f.deinit(self.c.gpa);
         const st = &self.st.?;
-        var r = self.push(f) catch |err| {
+        var r = self.push(&f) catch |err| {
             log.warn("{t}", .{err});
             return .lost;
         };
@@ -332,7 +334,7 @@ pub const Session = struct {
         }
         f = try self.settledFrom(f);
         defer f.deinit(self.c.gpa);
-        const r = try self.push(f);
+        const r = try self.push(&f);
         return if (r == .unchanged) was else r;
     }
 

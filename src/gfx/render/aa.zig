@@ -224,15 +224,20 @@ pub fn ellipseRingAA(c: *Canvas, x0: i32, y0: i32, w: i32, h: i32, thickness: f6
     // half + 2 (the approximate distance can reach past the ellipse
     // band near thin tips, so the box, not an ellipse, bounds the walk)
     const pad: f64 = @floor(half + 2);
-    const fx0: f64 = @floatFromInt(x0);
     const fy0: f64 = @floatFromInt(y0);
     const ys = span(fy0 - pad, fy0 + @as(f64, @floatFromInt(h)) + pad, c.h) orelse return;
     var y = ys[0];
     while (y <= ys[1]) : (y += 1) {
         const py = @as(f64, @floatFromInt(y)) + 0.5 - cy;
+        // Bound |grad f| over the padded box. Columns farther out
+        // than this cannot touch the antialiased ring on this row.
+        const g_max = 2 * ((rx + pad + 2) * band.irx2 + @abs(py) * band.iry2);
+        const outer = 1 - py * py * band.iry2 + (half + 0.5) * g_max;
+        if (outer < 0) continue;
+        const reach = @min(rx + pad, rx * @sqrt(outer) + 1);
         var left_end: i32 = -1; // last column the left walk looked at
-        if (span(fx0 - pad, cx, c.w)) |xs| walkBand(c, band, y, py, xs, true, &left_end, color);
-        if (span(cx, fx0 + @as(f64, @floatFromInt(w)) + pad, c.w)) |xs|
+        if (span(cx - reach, cx, c.w)) |xs| walkBand(c, band, y, py, xs, true, &left_end, color);
+        if (span(cx, cx + reach, c.w)) |xs|
             walkBand(c, band, y, py, xs, false, &left_end, color);
     }
 }

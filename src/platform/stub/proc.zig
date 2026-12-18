@@ -10,6 +10,8 @@ pub const Envp = [*:null]const ?[*:0]const u8;
 
 pub const Pipes = struct {
     stdin: bool = false,
+    /// Best-effort pipe size for high-throughput streams.
+    stdin_capacity: ?usize = null,
     stdout: bool = false,
     /// a second input, read by the child as fd 3 (`pipe:3`)
     fd3: bool = false,
@@ -31,6 +33,9 @@ pub const Child = struct {
     pub fn wait(self: *Child, timeout_ms: i64) ?u8 {
         _ = .{ self, timeout_ms };
         return null;
+    }
+    pub fn interrupt(self: *Child) void {
+        _ = self;
     }
     pub fn kill(self: *Child) void {
         _ = self;

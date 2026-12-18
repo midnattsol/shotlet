@@ -185,3 +185,65 @@ perf_scroll() {
     keys esc esc
     sleep 1.5
 }
+
+# Repeat the same large diagonal drag in an isolated 4K editor. Scripted
+# motion suppresses animations. The compositor can coalesce moves so report
+# the number of frames as well as the loop's percentiles.
+scenario_perf_tools() {
+    local img=$OUT/input.png tool moves= i script
+    drv_ready Meta-0
+    drv mkpng "$img" 3840 2160 2a5db0 900,500,1400,800,ff8800 || { fail "4K fixture"; return; }
+    for i in $(seq 1 92); do
+        moves+=";move $((1900 + i * 13)),$((970 + i * 7))"
+    done
+    for tool in spotlight spot_ellipse rect ellipse arrow blur pixelate; do
+        script="tool $tool"
+        if [ "$tool" = spot_ellipse ]; then
+            script="tool spotlight;button spot_ellipse;key esc;tool spotlight"
+        fi
+        script+=";move 450,400;down 450,400$moves;up 3096,1614;quit"
+        SHOTLET_EDITOR_SCRIPT="$script" run_shotlet "$tool" shot --from "$img" --sel 150,150,3500,1800
+        if ! wait_exit 60; then
+            fail "$tool timed out"
+            stop_shotlet
+            continue
+        fi
+        check "$tool completed the drag" test -s "$OUT/$tool-export.png"
+        check "$tool reported frame times" grep -q 'frames p50' "$SHOT_LOG"
+        grep 'frames p50' "$SHOT_LOG" | sed "s/^/  $tool: /"
+    done
+    # The same point near the top left lies inside the rectangle but
+    # outside the ellipse. The centre must stay bright in both.
+    check "rectangular spotlight keeps the corner" pixel_near "$OUT/spotlight-export.png" 350 300 2a5db0
+    check "elliptical spotlight dims the corner" pixel_near "$OUT/spot_ellipse-export.png" 350 300 132a4f
+    check "elliptical spotlight keeps the centre" pixel_near "$OUT/spot_ellipse-export.png" 1600 850 2a5db0
+    drv_stop
+}
+
+# Same wheel sequence with a 1:1 view and a width-fit resampled view.
+scenario_perf_scroll() {
+    local w i j direction script="move 900,500"
+    drv_ready Meta-0
+    for i in {1..5}; do
+        for direction in 15 -15; do
+            for j in {1..14}; do script+=";scroll $direction"; done
+        done
+    done
+    for w in 3600 4200; do
+        drv mkpng "$OUT/$w.png" "$w" 6000 2a5db0 400,400,3200,1300,ff8800 ||
+            { fail "tall fixture"; return; }
+        # Do not include run_shotlet's PNG export in the frame times.
+        SHOT_LOG=$OUT/$w.log
+        SHOTLET_EDITOR_SCRIPT="$script;quit" "$BIN" shot --from "$OUT/$w.png" >"$SHOT_LOG" 2>&1 &
+        SHOT_PID=$!
+        if ! wait_exit 60; then
+            fail "scroll $w timed out"
+            stop_shotlet
+            continue
+        fi
+        check "$w scroll completed" test "$RC" = 0
+        check "$w reported frame times" grep -q 'frames p50' "$SHOT_LOG"
+        grep 'frames p50' "$SHOT_LOG" | sed "s/^/  ${w}x6000: /"
+    done
+    drv_stop
+}

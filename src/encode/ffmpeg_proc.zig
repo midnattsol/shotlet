@@ -36,6 +36,11 @@ pub const Proc = struct {
     opts: Options,
     frame: []u8,
     frames: u64 = 0,
+    converter: yuv.Converter = .{},
+    writer: @import("../sync.zig").Worker = .{},
+    previous: []u8 = &.{},
+    write_error: ?anyerror = null,
+    closed: bool = false,
 
     pub fn open(gpa: std.mem.Allocator, envp: proc.Envp, path: [:0]const u8, opts: Options) !Proc {
         var exe_buf: ExeBuf = undefined;
@@ -44,8 +49,12 @@ pub const Proc = struct {
         const argv = try buildArgs(&args, exe, path, opts);
         const frame = try gpa.alloc(u8, frameBytes(opts.width, opts.height));
         errdefer gpa.free(frame);
-        const child = try proc.spawn(argv, envp, .{ .stdin = true, .fd3 = opts.audio, .stderr = true });
-        return .{ .gpa = gpa, .child = child, .opts = opts, .frame = frame };
+        // One frame may be in the pipe while the next is converted.
+        // Fall back to synchronous writes on small inputs or low memory.
+        const previous: []u8 = if (frame.len >= 2_700_000) gpa.alloc(u8, frame.len) catch &.{} else &.{};
+        errdefer gpa.free(previous);
+        const child = try proc.spawn(argv, envp, .{ .stdin = true, .stdin_capacity = 1024 * 1024, .fd3 = opts.audio, .stderr = true });
+        return .{ .gpa = gpa, .child = child, .opts = opts, .frame = frame, .previous = previous };
     }
 
     /// One frame; frames are numbered by their order (constant rate).
@@ -53,23 +62,44 @@ pub const Proc = struct {
         const w = self.opts.width;
         const h = self.opts.height;
         const ysz = @as(usize, w) * h;
-        yuv.toI420(px, stride, w, h, .{
+        self.converter.frame(px, stride, w, h, .{
             .y = self.frame.ptr,
             .u = self.frame.ptr + ysz,
             .v = self.frame.ptr + ysz + ysz / 4,
             .y_stride = w,
-            .u_stride = w / 2,
+            .nv12 = self.opts.vaapi != null,
+            .u_stride = if (self.opts.vaapi != null) w else w / 2,
             .v_stride = w / 2,
         });
-        try sys.writeAllBlocking(self.child.stdin orelse return error.Closed, self.frame);
-        self.frames += 1;
+        try self.send(true);
     }
 
     /// The previous frame once more (or black before the first).
     pub fn repeat(self: *Proc) !void {
-        if (self.frames == 0) @memset(self.frame, 16);
-        try sys.writeAllBlocking(self.child.stdin orelse return error.Closed, self.frame);
+        if (self.frames == 0) {
+            const n = @as(usize, self.opts.width) * self.opts.height;
+            @memset(self.frame[0..n], 16);
+            @memset(self.frame[n..], 128);
+        }
+        try self.send(self.frames == 0);
+    }
+
+    fn send(self: *Proc, fresh: bool) !void {
+        if (self.previous.len == 0) {
+            try sys.writeAllBlocking(self.child.stdin orelse return error.Closed, self.frame);
+        } else {
+            self.writer.join();
+            if (self.write_error) |err| return err;
+            if (fresh) std.mem.swap([]u8, &self.frame, &self.previous);
+            self.writer.submit(writeFrame, self);
+        }
         self.frames += 1;
+    }
+
+    fn writeFrame(self: *Proc) void {
+        sys.writeAllBlocking(self.child.stdin.?, self.previous) catch |err| {
+            self.write_error = err;
+        };
     }
 
     /// Interleaved stereo samples (any thread but the video one).
@@ -80,12 +110,28 @@ pub const Proc = struct {
 
     /// Close the inputs and wait for ffmpeg to write the file.
     pub fn finish(self: *Proc) !void {
-        defer self.gpa.free(self.frame);
+        self.writer.deinit();
+        defer self.release();
         try check("recording", self.child.wait(120_000));
+        if (self.write_error) |err| return err;
+    }
+
+    pub fn interrupt(self: *Proc) void {
+        if (!self.closed) self.child.interrupt();
     }
 
     pub fn abort(self: *Proc) void {
-        self.child.kill();
+        if (self.closed) return;
+        self.interrupt();
+        self.writer.deinit();
+        _ = self.child.wait(2000);
+        self.release();
+    }
+
+    fn release(self: *Proc) void {
+        self.closed = true;
+        self.converter.deinit();
+        self.gpa.free(self.previous);
         self.gpa.free(self.frame);
     }
 };
@@ -181,7 +227,7 @@ fn buildArgs(s: *Args, exe: [*:0]const u8, path: [*:0]const u8, o: Options) ![]c
     if (o.vaapi) |dev| try s.addAll(&.{ "-vaapi_device", dev.ptr });
     // inputs open at once (no probing ahead): the other pipe must not wait
     try s.addAll(&.{ "-probesize", "32", "-analyzeduration", "0", "-thread_queue_size", "64" });
-    try s.addAll(&.{ "-f", "rawvideo", "-pix_fmt", "yuv420p", "-color_range", "tv", "-colorspace", "bt709" });
+    try s.addAll(&.{ "-f", "rawvideo", "-pix_fmt", if (o.vaapi != null) "nv12" else "yuv420p", "-color_range", "tv", "-colorspace", "bt709" });
     try s.add("-s");
     try s.print("{d}x{d}", .{ o.width, o.height });
     try s.add("-r");
@@ -194,7 +240,7 @@ fn buildArgs(s: *Args, exe: [*:0]const u8, path: [*:0]const u8, o: Options) ![]c
         try s.addAll(&.{ "-i", "pipe:3" });
     }
     if (o.vaapi != null) {
-        try s.addAll(&.{ "-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-qp", crf(o.quality) });
+        try s.addAll(&.{ "-vf", "hwupload", "-c:v", "h264_vaapi", "-qp", crf(o.quality) });
     } else {
         try s.x264(o.quality);
     }
@@ -310,7 +356,8 @@ test "ffmpeg arguments for software and VA-API encodes" {
     var s2: Args = .{};
     const line2 = joined(&buf, try buildArgs(&s2, "/usr/bin/ffmpeg", "/tmp/o.mp4", .{ .width = 64, .height = 64, .fps = 60, .quality = .low, .vaapi = "/dev/dri/renderD128" }));
     try testutil.expectContains(line2, "-vaapi_device /dev/dri/renderD128 ");
-    try testutil.expectContains(line2, "-c:v h264_vaapi -qp 30");
+    try testutil.expectContains(line2, "-f rawvideo -pix_fmt nv12");
+    try testutil.expectContains(line2, "-vf hwupload -c:v h264_vaapi -qp 30");
     try testutil.expectNotContains(line2, "libx264");
     try testutil.expectNotContains(line2, "aac");
 }
@@ -374,4 +421,31 @@ test "the ffmpeg program writes H.264 and AAC that ffprobe reads back" {
     defer gpa.free(r.out);
     try testutil.expectContains(r.out, "h264,64,48,30/1");
     try testutil.expectContains(r.out, "aac");
+}
+
+test "the asynchronous writer preserves order across repeated and fresh frames" {
+    const gpa = std.testing.allocator;
+    var tmp = try testutil.TmpDir.init("shotlet-frames");
+    defer tmp.deinit();
+    const path = try tmp.joinZ("frames.yuv");
+    defer gpa.free(path);
+    const fd = try sys.createWrite(path);
+    defer sys.close(fd);
+    var a: [6]u8 = undefined;
+    var b: [6]u8 = undefined;
+    var p: Proc = .{ .gpa = gpa, .child = .{ .pid = 0, .stdin = fd }, .opts = .{ .width = 2, .height = 2, .fps = 60 }, .frame = &a, .previous = &b };
+    defer p.writer.deinit();
+    try p.repeat();
+    const white: [4]u32 = @splat(0xffffffff);
+    const black: [4]u32 = @splat(0xff000000);
+    try p.addFrame(&white, 2);
+    try p.repeat();
+    try p.addFrame(&black, 2);
+    p.writer.join();
+    if (p.write_error) |err| return err;
+    const bytes = try tmp.read("frames.yuv");
+    defer gpa.free(bytes);
+    const dark = [_]u8{ 16, 16, 16, 16, 128, 128 };
+    const light = [_]u8{ 235, 235, 235, 235, 128, 128 };
+    try std.testing.expectEqualSlices(u8, &(dark ++ light ++ light ++ dark), bytes);
 }

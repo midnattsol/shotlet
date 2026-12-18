@@ -11,6 +11,8 @@ pub const Envp = [*:null]const ?[*:0]const u8;
 
 pub const Pipes = struct {
     stdin: bool = false,
+    /// Best-effort pipe size for high-throughput streams.
+    stdin_capacity: ?usize = null,
     stdout: bool = false,
     /// a second input, read by the child as fd 3 (`pipe:3`)
     fd3: bool = false,
@@ -55,8 +57,14 @@ pub const Child = struct {
         return null;
     }
 
-    pub fn kill(self: *Child) void {
+    /// Stop the reader to unblock writers. The owner still calls wait
+    /// after the threads have stopped using their pipe descriptors.
+    pub fn interrupt(self: *Child) void {
         _ = linux.kill(self.pid, linux.SIG.KILL);
+    }
+
+    pub fn kill(self: *Child) void {
+        self.interrupt();
         _ = self.wait(2000);
     }
 };
@@ -108,6 +116,9 @@ pub fn spawn(argv: []const ?[*:0]const u8, envp: Envp, pipes: Pipes) !Child {
     var c: Child = .{ .pid = @intCast(pid) };
     if (in_p) |p| {
         sys.close(p[0]);
+        // Raw video frames are several MiB. Reduce writer wakeups where
+        // the kernel permits it, otherwise keep the default capacity.
+        if (pipes.stdin_capacity) |size| _ = linux.fcntl(p[1], linux.F.SETPIPE_SZ, size);
         c.stdin = p[1];
         in_p = null;
     }

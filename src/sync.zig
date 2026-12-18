@@ -69,3 +69,77 @@ test "mutex and event across threads" {
     try std.testing.expectEqual(@as(u64, 20_000), s.n);
     try std.testing.expect(s.ev.waitPast(seen, 10) != seen);
 }
+
+/// A single reusable thread for successive jobs from one caller. Keep the
+/// worker in place until deinit, and the argument alive until join.
+pub const Worker = struct {
+    thread: ?std.Thread = null,
+    state: std.atomic.Value(u32) = .init(idle),
+    job: *const fn (*anyopaque) void = undefined,
+    data: *anyopaque = undefined,
+
+    const idle = 0;
+    const busy = 1;
+    const stopping = 2;
+
+    pub fn submit(self: *Worker, comptime f: anytype, arg: anytype) void {
+        const Job = struct {
+            fn run(data: *anyopaque) void {
+                f(@as(@TypeOf(arg), @ptrCast(@alignCast(data))));
+            }
+        };
+        std.debug.assert(self.ready());
+        if (self.thread == null)
+            self.thread = std.Thread.spawn(.{}, loop, .{self}) catch return f(arg);
+        self.job = Job.run;
+        self.data = arg;
+        self.state.store(busy, .release);
+        wake(&self.state, 1);
+    }
+
+    fn loop(self: *Worker) void {
+        while (true) switch (self.state.load(.acquire)) {
+            idle => wait(&self.state, idle, null),
+            busy => {
+                self.job(self.data);
+                self.state.store(idle, .release);
+                wake(&self.state, 1);
+            },
+            else => return,
+        };
+    }
+
+    pub fn ready(self: *Worker) bool {
+        return self.state.load(.acquire) == idle;
+    }
+
+    pub fn join(self: *Worker) void {
+        while (!self.ready()) wait(&self.state, busy, null);
+    }
+
+    pub fn deinit(self: *Worker) void {
+        const t = self.thread orelse return;
+        self.join();
+        self.state.store(stopping, .release);
+        wake(&self.state, 1);
+        t.join();
+        self.* = .{};
+    }
+};
+
+test "reusable worker publishes results and drains its final job" {
+    const Work = struct {
+        fn add(n: *u32) void {
+            n.* += 1;
+        }
+    };
+    var worker: Worker = .{};
+    var n: u32 = 0;
+    for (0..100) |i| {
+        worker.join();
+        try std.testing.expectEqual(i, n);
+        worker.submit(Work.add, &n);
+    }
+    worker.deinit();
+    try std.testing.expectEqual(100, n);
+}

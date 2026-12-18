@@ -58,7 +58,7 @@ pub fn composeRegion(
     const eh: usize = @intCast(e.h);
     const tmp = if (in_place) layer else try gpa.alloc(u32, ew * eh);
     defer if (!in_place) gpa.free(tmp);
-    const mask = try gpa.alloc(u8, ew * eh);
+    const mask: []u8 = if (needsMask(list, skip, e)) try gpa.alloc(u8, ew * eh) else &.{};
     defer gpa.free(mask);
     @memset(mask, 0);
     for (0..eh) |y| {
@@ -83,6 +83,19 @@ pub fn composeRegion(
     }
 }
 
+/// Only multi-point strokes need a scratch mask. Keep one for other
+/// tools that use the masked stroke's coverage rounding.
+fn needsMask(list: []const Shape, skip: ?usize, region: Rect) bool {
+    for (list, 0..) |*s, i| {
+        if (skip == i) continue;
+        switch (s.tool) {
+            .spotlight, .pixelate, .blur, .redact => continue,
+            else => if (s.bounds().intersect(region) != null) return true,
+        }
+    }
+    return false;
+}
+
 /// Whether any shape of `list` but `skip` reaches into `e`.
 fn touches(list: []const Shape, skip: ?usize, e: Rect) bool {
     for (list, 0..) |*s, i| {
@@ -96,6 +109,12 @@ fn touches(list: []const Shape, skip: ?usize, e: Rect) bool {
 /// what lies under it, so committing a stroke costs only the stroke.
 pub fn paintOnTop(gpa: std.mem.Allocator, layer: []u32, w: u32, h: u32, s: *const Shape) !void {
     const full: Rect = .ofSize(w, h);
+    // These effects already clip writes to their own region and need
+    // no stroke mask. The full layer also provides blur's read margin.
+    if (s.tool == .spotlight or s.tool.isRedaction()) {
+        var direct = render.Canvas.init(layer, w, h);
+        return shapes.drawShape(&direct, gpa, s, .{}, null);
+    }
     const r = Rect.intersect(s.bounds(), full) orelse return;
     const e = Rect.intersect(r.expand(s.readMargin()), full).?;
     const ew: usize = @intCast(e.w);
